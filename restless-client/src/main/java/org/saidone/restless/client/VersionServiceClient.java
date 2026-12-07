@@ -27,7 +27,7 @@ import java.time.Duration;
 /**
  * Client of the platform's version service. Frozen version references can be read through ContentServiceClient.
  *
- * <p>Each call sends the shared provider's Alfresco ticket and a per-call deadline. Unary calls retry once
+ * <p>Each call sends the shared provider's Alfresco ticket and a per-call deadline. Reads retry once
  * after UNAUTHENTICATED if the provider supplies a different ticket. The caller owns the channel and should
  * share one TicketProvider across service clients.
  */
@@ -84,5 +84,15 @@ public class VersionServiceClient {
     /** Reads one projected page of a document's version history. */
     public VersionPage listVersionPage(ListVersionPageRequest request) {
         return support.call(stub, authenticated -> authenticated.listVersionPage(request));
+    }
+
+    /** Deletes a version by label with a single submission. */
+    public void deleteVersion(DeleteVersionRequest request) {
+        support.callOnce(stub, authenticated -> authenticated.deleteVersion(request));
+    }
+
+    /** Promotes a version by label and returns the new head without resubmitting the mutation on failure. */
+    public VersionInfo revertVersion(RevertVersionRequest request) {
+        return support.callOnce(stub, authenticated -> authenticated.revertVersion(request));
     }
 }

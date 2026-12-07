@@ -131,6 +131,8 @@ service VersionService {
  rpc GetVersion(GetVersionRequest) returns (VersionInfo);
  rpc ListVersionPage(ListVersionPageRequest) returns (VersionPage);
  rpc GetVersionHistory(ListVersionsRequest) returns (ListVersionsResponse);
+ rpc DeleteVersion(DeleteVersionRequest) returns (DeleteVersionResponse);
+ rpc RevertVersion(RevertVersionRequest) returns (VersionInfo);
 }
 
 service SearchService {
@@ -267,6 +269,15 @@ message CreateDocumentHeader { reserved 4, 7; reserved "property_values"; string
 
 // VersionService
 message GetVersionRequest { string node_ref = 1; string version_label = 2; google.protobuf.FieldMask fields = 3; }
+message DeleteVersionRequest { string node_ref = 1; string version_label = 2; }
+message DeleteVersionResponse {}
+message RevertVersionRequest {
+ string node_ref = 1;
+ string version_label = 2;
+ bool major_version = 3;
+ optional string comment = 4;
+ google.protobuf.FieldMask fields = 5;
+}
 message ListVersionPageRequest { string node_ref = 1; int32 skip_count = 2; int32 max_items = 3; google.protobuf.FieldMask fields = 4; }
 message VersionPage { repeated VersionInfo versions = 1; bool has_more_items = 2; int64 total_items = 3; }
 message ListVersionsRequest { string node_ref = 1; }

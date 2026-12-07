@@ -40,6 +40,7 @@ This is an initial, partial implementation. **Unsupported operations and options
 | `GroupsApi.listGroupMembershipsForPerson` | Native person group lookup with pagination, sorting, filters, selected fields and optional `parentIds` and `zones` |
 | `SearchApi.search` | Workspace AFTS/CMIS queries with pagination, hit scores, selected node fields and supported AFTS sorts |
 | `VersionsApi.listVersionHistory`, `getVersion`, `getVersionContent` | Projected frozen history, lookup by label and streamed version content |
+| `VersionsApi.deleteVersion`, `revertVersion` | Delete by label with the native permission check and HTTP 422 for the last version. Promote a historical snapshot to a new minor or major version with an optional comment and field selection. Both mutations require an updated platform. |
 | `TrashcanApi.listDeletedNodes`, `getDeletedNode`, `restoreDeletedNode`, `deleteDeletedNode` | Caller-scoped listing, archived metadata, restore to the original location and permanent purge |
 | Other SDK API clients in opt-in Spring mode | 501, without calling the original Feign target |
 

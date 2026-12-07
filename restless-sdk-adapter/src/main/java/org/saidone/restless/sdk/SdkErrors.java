@@ -72,7 +72,11 @@ final class SdkErrors {
             case PERMISSION_DENIED -> 403;
             case NOT_FOUND -> 404;
             case ALREADY_EXISTS, ABORTED -> 409;
-            case FAILED_PRECONDITION -> operation.equals("NodesApi#deleteNode") ? 409 : 412;
+            case FAILED_PRECONDITION -> switch (operation) {
+                case "NodesApi#deleteNode" -> 409;
+                case "VersionsApi#deleteVersion", "VersionsApi#revertVersion" -> 422;
+                default -> 412;
+            };
             case RESOURCE_EXHAUSTED -> 429;
             case UNIMPLEMENTED -> 501;
             case UNAVAILABLE -> 503;

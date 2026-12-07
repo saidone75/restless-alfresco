@@ -19,6 +19,8 @@
 package org.saidone.restless.sdk;
 
 import com.google.protobuf.FieldMask;
+import feign.FeignException;
+import io.grpc.Status;
 import lombok.val;
 import org.alfresco.core.handler.TrashcanApi;
 import org.alfresco.core.handler.TrashcanApiClient;
@@ -27,6 +29,7 @@ import org.alfresco.core.handler.VersionsApiClient;
 import org.alfresco.core.model.NodeBodyUpdate;
 import org.alfresco.core.model.PermissionElement;
 import org.alfresco.core.model.PermissionsBody;
+import org.alfresco.core.model.RevertBody;
 import org.alfresco.search.model.RequestFields;
 import org.alfresco.search.model.RequestQuery;
 import org.alfresco.search.model.SearchRequest;
@@ -114,6 +117,33 @@ class NodeProcessorSdkTest {
             verify(archive).purgeArchivedNodeOnce("doc");
             assertEquals(1, advisedCalls.get());
         }
+    }
+
+    @Test
+    void versionMutationsPreserveSdkOptionsAndRejectDeletingTheLastVersion() {
+        val versions = mock(VersionServiceClient.class);
+        val api = new GrpcVersionsApi(versions, null, null);
+        val deletion = DeleteVersionRequest.newBuilder().setNodeRef("doc").setVersionLabel("1.0").build();
+        doNothing().doThrow(Status.FAILED_PRECONDITION.asRuntimeException()).when(versions).deleteVersion(deletion);
+        assertEquals(204, api.deleteVersion("doc", "1.0").getStatusCode().value());
+        assertEquals(422, assertThrows(FeignException.class, () -> api.deleteVersion("doc", "1.0")).status());
+        verify(versions, times(2)).deleteVersion(deletion);
+
+        val restored = VersionInfo.newBuilder().setLabel("3.0").setMajor(true).setDescription("Restore original")
+                .setNode(Node.newBuilder().setName("file.txt")).build();
+        when(versions.revertVersion(any())).thenReturn(restored);
+        val response = api.revertVersion("doc", "1.0", new RevertBody().majorVersion(true).comment("Restore original"),
+                List.of("id,name,versionComment"));
+        assertEquals(200, response.getStatusCode().value());
+        val entry = response.getBody().getEntry();
+        assertEquals("3.0", entry.getId());
+        assertEquals("file.txt", entry.getName());
+        assertEquals("Restore original", entry.getVersionComment());
+        verify(versions).revertVersion(RevertVersionRequest.newBuilder().setNodeRef("doc").setVersionLabel("1.0")
+                .setMajorVersion(true).setComment("Restore original")
+                .setFields(FieldMask.newBuilder().addPaths("name")).build());
+        assertEquals(400, assertThrows(FeignException.class, () -> api.revertVersion("doc", "1.0", null, null)).status());
+        verifyNoMoreInteractions(versions);
     }
 
     @Test
