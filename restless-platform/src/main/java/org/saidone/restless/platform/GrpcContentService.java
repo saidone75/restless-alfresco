@@ -33,6 +33,7 @@ import org.alfresco.service.cmr.repository.ContentService;
 import org.saidone.restless.api.*;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 
 /**
  * Exposes document content access and streaming transfers through gRPC.
@@ -327,7 +328,7 @@ public final class GrpcContentService extends ContentServiceGrpc.ContentServiceI
                 }
             } catch (StatusRuntimeException e) {
                 fail(e.getStatus());
-            } catch (IOException e) {
+            } catch (IOException | DirectoryIteratorException | SecurityException e) {
                 log.error("Cannot spool the uploaded content", e);
                 fail(Status.INTERNAL.withDescription("Upload failed"));
             }

@@ -20,6 +20,7 @@ package org.saidone.restless.sdk;
 
 import feign.FeignException;
 import lombok.AccessLevel;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
 import org.alfresco.core.handler.NodesApi;
@@ -114,11 +115,8 @@ class RestlessSdkAutoConfigurationTest {
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     private static final class SdkFactory implements FactoryBean<NodesApiClient> {
 
-        private final NodesApiClient original;
-
-        @Override public NodesApiClient getObject() {
-            return original;
-        }
+        @Getter(onMethod_ = @Override)
+        private final NodesApiClient object;
 
         @Override public Class<?> getObjectType() {
             return NodesApiClient.class;

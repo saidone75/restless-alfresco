@@ -108,9 +108,11 @@ Target: `restless-sdk-adapter`, Alfresco Java SDK 7.x. Current coverage and setu
 
     The SDK ticket API now supports create, validate and delete via gRPC. Validation and deletion use an explicitly configured caller ticket provider. Shared gRPC clients determine the identity for other APIs; Feign OAuth2/basic interceptors and delegated authentication are not translated. Define supported authentication modes and whether per-request delegation is required. Test user isolation, permissions, ticket renewal and concurrent calls, without silently substituting a shared service identity for a delegated caller.
 
-6. **Implement the remaining SDK API interfaces.**
+6. **Extend SDK coverage for Alfresco Community 7.x.**
 
     Extend coverage beyond NodesApi, including versions, permissions and other SDK clients. SearchApi now covers Vault’s query and pagination flow; advanced search options remain open. Map each operation to the corresponding shared gRPC service, documenting supported options and any RPC extensions required. Coordinate ACL coverage with code review item 9 rather than embedding permissions in node snapshots.
+
+    Select operations based on client needs and verify availability in the target Community release. Exclude Search SQL passthrough (Insight Engine), Governance Services classification and security marks, SCIM provisioning, and the Enterprise user deauthorization and reauthorization endpoints. Keep cloud storage operations that require a compatible connector outside the scope of the standard Community stack.
 
 7. **Follow up on Feign and HTTP parity.**
 
@@ -119,6 +121,272 @@ Target: `restless-sdk-adapter`, Alfresco Java SDK 7.x. Current coverage and setu
 8. **Validate SDK compatibility against live ACS and supported SDK versions.**
 
     Compare original SDK REST calls and adapter calls on the same fixtures, identity and permissions, including complete reads, navigation, content, mutations, failure paths and Spring wiring. Compare `PeopleApi.getPerson` for `-me-`, a named user, a missing user and the capabilities of an administrator and a regular user. Compare person group pages for self, administrator and denied callers, including inherited memberships and continuation. Compare the Vault AFTS search workflow for result IDs, continuation, totals and permission filtering on live ACS. Existing tests use original SDK types, in-process gRPC services and Spring contexts; live semantic parity remains unverified. In particular, validate default node/list representations, include/fields combinations, unknown and unsupported selections, date formats, user display names and unreadable parent behavior. Establish an SDK 7.x compatibility matrix and certify versions explicitly before claiming interchangeability or performance improvements.
+
+### Missing API Explorer operations
+
+Candidate operations for review. Each checkbox represents one REST operation missing from the SDK adapter. The list includes operations that have no SDK 7.x interface. Follow-ups for partially supported methods, such as search options and content headers, are listed above. Versions shown are the minimum releases explicitly marked by the Explorer after 7.0. Direct access URLs also require a compatible content store.
+
+#### Comments
+
+- [ ] `listComments` · `GET /nodes/{nodeId}/comments`
+- [ ] `createComment` · `POST /nodes/{nodeId}/comments`
+- [ ] `updateComment` · `PUT /nodes/{nodeId}/comments/{commentId}`
+- [ ] `deleteComment` · `DELETE /nodes/{nodeId}/comments/{commentId}`
+
+#### Ratings
+
+- [ ] `listRatings` · `GET /nodes/{nodeId}/ratings`
+- [ ] `createRating` · `POST /nodes/{nodeId}/ratings`
+- [ ] `getRating` · `GET /nodes/{nodeId}/ratings/{ratingId}`
+- [ ] `deleteRating` · `DELETE /nodes/{nodeId}/ratings/{ratingId}`
+
+#### Tags
+
+- [ ] `listTagsForNode` · `GET /nodes/{nodeId}/tags`
+- [ ] `createTagForNode` · `POST /nodes/{nodeId}/tags`
+- [ ] `deleteTagFromNode` · `DELETE /nodes/{nodeId}/tags/{tagId}`
+- [ ] `listTags` · `GET /tags`
+- [ ] `createTag` · `POST /tags` (ACS 7.4+)
+- [ ] `getTag` · `GET /tags/{tagId}`
+- [ ] `updateTag` · `PUT /tags/{tagId}`
+- [ ] `deleteTag` · `DELETE /tags/{tagId}` (ACS 7.4+)
+
+#### Categories
+
+- [ ] `listCategoriesForNode` · `GET /nodes/{nodeId}/category-links` (ACS 7.4+)
+- [ ] `createCategoryLinkForNode` · `POST /nodes/{nodeId}/category-links` (ACS 7.4+)
+- [ ] `deleteCategoryLinkFromNode` · `DELETE /nodes/{nodeId}/category-links/{categoryId}` (ACS 7.4+)
+- [ ] `getCategory` · `GET /categories/{categoryId}` (ACS 7.4+)
+- [ ] `updateCategory` · `PUT /categories/{categoryId}` (ACS 7.4+)
+- [ ] `deleteCategory` · `DELETE /categories/{categoryId}` (ACS 7.4+)
+- [ ] `listSubcategories` · `GET /categories/{categoryId}/subcategories` (ACS 7.4+)
+- [ ] `createCategory` · `POST /categories/{categoryId}/subcategories` (ACS 7.4+)
+
+#### Nodes
+
+- [ ] `requestNodeDirectAccessUrl` · `POST /nodes/{nodeId}/request-direct-access-url` (ACS 7.1.0+)
+- [ ] `getNodeSizeDetailsRequest` · `POST /nodes/{nodeId}/size-details`
+- [ ] `getNodeSizeDetails` · `GET /nodes/{nodeId}/size-details/{jobId}`
+- [ ] `createSecondaryChildAssociation` · `POST /nodes/{nodeId}/secondary-children`
+- [ ] `listSecondaryChildren` · `GET /nodes/{nodeId}/secondary-children`
+- [ ] `deleteSecondaryChildAssociation` · `DELETE /nodes/{nodeId}/secondary-children/{childId}`
+- [ ] `listParents` · `GET /nodes/{nodeId}/parents`
+- [ ] `createAssociation` · `POST /nodes/{nodeId}/targets`
+- [ ] `listTargetAssociations` · `GET /nodes/{nodeId}/targets`
+- [ ] `deleteAssociation` · `DELETE /nodes/{nodeId}/targets/{targetId}`
+- [ ] `listSourceAssociations` · `GET /nodes/{nodeId}/sources`
+
+#### Renditions
+
+- [ ] `createRendition` · `POST /nodes/{nodeId}/renditions`
+- [ ] `listRenditions` · `GET /nodes/{nodeId}/renditions`
+- [ ] `getRendition` · `GET /nodes/{nodeId}/renditions/{renditionId}`
+- [ ] `deleteRendition` · `DELETE /nodes/{nodeId}/renditions/{renditionId}` (ACS 7.1.1+)
+- [ ] `getRenditionContent` · `GET /nodes/{nodeId}/renditions/{renditionId}/content`
+- [ ] `requestRenditionDirectAccessUrl` · `POST /nodes/{nodeId}/renditions/{renditionId}/request-direct-access-url` (ACS 7.1.0+)
+
+#### Versions
+
+- [ ] `requestVersionDirectAccessUrl` · `POST /nodes/{nodeId}/versions/{versionId}/request-direct-access-url` (ACS 7.1.0+)
+- [ ] `createVersionRendition` · `POST /nodes/{nodeId}/versions/{versionId}/renditions`
+- [ ] `listVersionRenditions` · `GET /nodes/{nodeId}/versions/{versionId}/renditions`
+- [ ] `getVersionRendition` · `GET /nodes/{nodeId}/versions/{versionId}/renditions/{renditionId}`
+- [ ] `deleteVersionRendition` · `DELETE /nodes/{nodeId}/versions/{versionId}/renditions/{renditionId}` (ACS 7.1.1+)
+- [ ] `getVersionRenditionContent` · `GET /nodes/{nodeId}/versions/{versionId}/renditions/{renditionId}/content`
+- [ ] `requestVersionRenditionDirectAccessUrl` · `POST /nodes/{nodeId}/versions/{versionId}/renditions/{renditionId}/request-direct-access-url` (ACS 7.2.0+)
+
+#### Actions
+
+- [ ] `nodeActions` · `GET /nodes/{nodeId}/action-definitions`
+- [ ] `getActionConstraint` · `GET /action-parameter-constraints/{parameterConstraintName}` (ACS 7.3.0+)
+- [ ] `listActions` · `GET /action-definitions`
+- [ ] `actionDetails` · `GET /action-definitions/{actionDefinitionId}`
+- [ ] `actionExec` · `POST /action-executions`
+
+#### Trashcan
+
+- [ ] `getDeletedNodeContent` · `GET /deleted-nodes/{nodeId}/content`
+- [ ] `requestDeletedNodeDirectAccessUrl` · `POST /deleted-nodes/{nodeId}/request-direct-access-url` (ACS 7.1.0+)
+- [ ] `listDeletedNodeRenditions` · `GET /deleted-nodes/{nodeId}/renditions`
+- [ ] `getArchivedNodeRendition` · `GET /deleted-nodes/{nodeId}/renditions/{renditionId}`
+- [ ] `getArchivedNodeRenditionContent` · `GET /deleted-nodes/{nodeId}/renditions/{renditionId}/content`
+- [ ] `requestArchivedNodeRenditionDirectAccessUrl` · `POST /deleted-nodes/{nodeId}/renditions/{renditionId}/request-direct-access-url` (ACS 7.1.0+)
+
+#### Downloads
+
+- [ ] `createDownload` · `POST /downloads`
+- [ ] `getDownload` · `GET /downloads/{downloadId}`
+- [ ] `cancelDownload` · `DELETE /downloads/{downloadId}`
+
+#### People
+
+- [ ] `createPerson` · `POST /people`
+- [ ] `listPeople` · `GET /people`
+- [ ] `updatePerson` · `PUT /people/{personId}`
+- [ ] `requestPasswordReset` · `POST /people/{personId}/request-password-reset`
+- [ ] `resetPassword` · `POST /people/{personId}/reset-password`
+- [ ] `getAvatarImage` · `GET /people/{personId}/avatar`
+- [ ] `updateAvatarImage` · `PUT /people/{personId}/avatar`
+- [ ] `deleteAvatarImage` · `DELETE /people/{personId}/avatar`
+
+#### Activities
+
+- [ ] `listActivitiesForPerson` · `GET /people/{personId}/activities`
+
+#### Favorites
+
+- [ ] `listFavoriteSitesForPerson` · `GET /people/{personId}/favorite-sites`
+- [ ] `createSiteFavorite` · `POST /people/{personId}/favorite-sites`
+- [ ] `getFavoriteSite` · `GET /people/{personId}/favorite-sites/{siteId}`
+- [ ] `deleteSiteFavorite` · `DELETE /people/{personId}/favorite-sites/{siteId}`
+- [ ] `listFavorites` · `GET /people/{personId}/favorites`
+- [ ] `createFavorite` · `POST /people/{personId}/favorites`
+- [ ] `getFavorite` · `GET /people/{personId}/favorites/{favoriteId}`
+- [ ] `deleteFavorite` · `DELETE /people/{personId}/favorites/{favoriteId}`
+
+#### Networks
+
+- [ ] `listNetworksForPerson` · `GET /people/{personId}/networks`
+- [ ] `getNetworkForPerson` · `GET /people/{personId}/networks/{networkId}`
+- [ ] `getNetwork` · `GET /networks/{networkId}`
+
+#### Preferences
+
+- [ ] `listPreferences` · `GET /people/{personId}/preferences`
+- [ ] `getPreference` · `GET /people/{personId}/preferences/{preferenceName}`
+- [ ] `updatePreference` · `PUT /people/{personId}/preferences/{preferenceName}`
+
+#### Sites
+
+- [ ] `listSiteMembershipRequestsForPerson` · `GET /people/{personId}/site-membership-requests`
+- [ ] `createSiteMembershipRequestForPerson` · `POST /people/{personId}/site-membership-requests`
+- [ ] `getSiteMembershipRequestForPerson` · `GET /people/{personId}/site-membership-requests/{siteId}`
+- [ ] `updateSiteMembershipRequestForPerson` · `PUT /people/{personId}/site-membership-requests/{siteId}`
+- [ ] `deleteSiteMembershipRequestForPerson` · `DELETE /people/{personId}/site-membership-requests/{siteId}`
+- [ ] `listSiteMembershipsForPerson` · `GET /people/{personId}/sites`
+- [ ] `getSiteMembershipForPerson` · `GET /people/{personId}/sites/{siteId}`
+- [ ] `deleteSiteMembershipForPerson` · `DELETE /people/{personId}/sites/{siteId}`
+- [ ] `listSites` · `GET /sites`
+- [ ] `createSite` · `POST /sites`
+- [ ] `getSite` · `GET /sites/{siteId}`
+- [ ] `updateSite` · `PUT /sites/{siteId}`
+- [ ] `deleteSite` · `DELETE /sites/{siteId}`
+- [ ] `listSiteContainers` · `GET /sites/{siteId}/containers`
+- [ ] `getSiteContainer` · `GET /sites/{siteId}/containers/{containerId}`
+- [ ] `getSiteMembershipRequests` · `GET /site-membership-requests`
+- [ ] `approveSiteMembershipRequest` · `POST /sites/{siteId}/site-membership-requests/{inviteeId}/approve`
+- [ ] `rejectSiteMembershipRequest` · `POST /sites/{siteId}/site-membership-requests/{inviteeId}/reject`
+- [ ] `listSiteMemberships` · `GET /sites/{siteId}/members`
+- [ ] `createSiteMembership` · `POST /sites/{siteId}/members`
+- [ ] `getSiteMembership` · `GET /sites/{siteId}/members/{personId}`
+- [ ] `updateSiteMembership` · `PUT /sites/{siteId}/members/{personId}`
+- [ ] `deleteSiteMembership` · `DELETE /sites/{siteId}/members/{personId}`
+- [ ] `listSiteGroups` · `GET /sites/{siteId}/group-members`
+- [ ] `createSiteGroupMembership` · `POST /sites/{siteId}/group-members`
+- [ ] `getSiteGroupMembership` · `GET /sites/{siteId}/group-members/{groupId}`
+- [ ] `updateSiteGroupMembership` · `PUT /sites/{siteId}/group-members/{groupId}`
+- [ ] `deleteSiteGroupMembership` · `DELETE /sites/{siteId}/group-members/{groupId}`
+
+#### Shared Links
+
+- [ ] `createSharedLink` · `POST /shared-links`
+- [ ] `listSharedLinks` · `GET /shared-links`
+- [ ] `getSharedLink` · `GET /shared-links/{sharedId}`
+- [ ] `deleteSharedLink` · `DELETE /shared-links/{sharedId}`
+- [ ] `getSharedLinkContent` · `GET /shared-links/{sharedId}/content`
+- [ ] `listSharedLinkRenditions` · `GET /shared-links/{sharedId}/renditions`
+- [ ] `getSharedLinkRendition` · `GET /shared-links/{sharedId}/renditions/{renditionId}`
+- [ ] `getSharedLinkRenditionContent` · `GET /shared-links/{sharedId}/renditions/{renditionId}/content`
+- [ ] `emailSharedLink` · `POST /shared-links/{sharedId}/email`
+
+#### Probes
+
+- [ ] `getProbe` · `GET /probes/{probeId}`
+
+#### Queries
+
+- [ ] `findNodes` · `GET /queries/nodes`
+- [ ] `findSites` · `GET /queries/sites`
+- [ ] `findPeople` · `GET /queries/people`
+
+#### Groups
+
+- [ ] `listGroups` · `GET /groups`
+- [ ] `createGroup` · `POST /groups`
+- [ ] `getGroup` · `GET /groups/{groupId}`
+- [ ] `updateGroup` · `PUT /groups/{groupId}`
+- [ ] `deleteGroup` · `DELETE /groups/{groupId}`
+- [ ] `createGroupMembership` · `POST /groups/{groupId}/members`
+- [ ] `listGroupMemberships` · `GET /groups/{groupId}/members`
+- [ ] `deleteGroupMembership` · `DELETE /groups/{groupId}/members/{groupMemberId}`
+
+#### Audit
+
+- [ ] `listAuditApps` · `GET /audit-applications`
+- [ ] `getAuditApp` · `GET /audit-applications/{auditApplicationId}`
+- [ ] `updateAuditApp` · `PUT /audit-applications/{auditApplicationId}`
+- [ ] `listAuditEntriesForAuditApp` · `GET /audit-applications/{auditApplicationId}/audit-entries`
+- [ ] `deleteAuditEntriesForAuditApp` · `DELETE /audit-applications/{auditApplicationId}/audit-entries`
+- [ ] `getAuditEntry` · `GET /audit-applications/{auditApplicationId}/audit-entries/{auditEntryId}`
+- [ ] `deleteAuditEntry` · `DELETE /audit-applications/{auditApplicationId}/audit-entries/{auditEntryId}`
+- [ ] `listAuditEntriesForNode` · `GET /nodes/{nodeId}/audit-entries`
+
+#### Model API · Aspects
+
+- [ ] `listAspects` · `GET /aspects`
+- [ ] `getAspect` · `GET /aspects/{aspectId}`
+
+#### Model API · Types
+
+- [ ] `listTypes` · `GET /types`
+- [ ] `getType` · `GET /types/{typeId}`
+
+#### Discovery
+
+- [ ] `getRepositoryInformation` · `GET /discovery`
+
+#### Workflow API · Deployments
+
+- [ ] `listDeployments` · `GET /deployments`
+- [ ] `getDeployment` · `GET /deployments/{deploymentId}`
+- [ ] `deleteDeployment` · `DELETE /deployments/{deploymentId}`
+
+#### Workflow API · Process Definitions
+
+- [ ] `listProcessDefinitions` · `GET /process-definitions`
+- [ ] `getProcessDefinition` · `GET /process-definitions/{processDefinitionId}`
+- [ ] `getProcessDefinitionImage` · `GET /process-definitions/{processDefinitionId}/image`
+- [ ] `getProcessDefinitionStartFormModel` · `GET /process-definitions/{processDefinitionId}/start-form-model`
+
+#### Workflow API · Processes
+
+- [ ] `listProcesses` · `GET /processes`
+- [ ] `createProcess` · `POST /processes`
+- [ ] `getProcess` · `GET /processes/{processId}`
+- [ ] `deleteProcess` · `DELETE /processes/{processId}`
+- [ ] `listProcessVariables` · `GET /processes/{processId}/variables`
+- [ ] `createProcessVariables` · `POST /processes/{processId}/variables`
+- [ ] `createProcessVariable` · `PUT /processes/{processId}/variables/{variableName}`
+- [ ] `deleteProcessVariable` · `DELETE /processes/{processId}/variables/{variableName}`
+- [ ] `listProcessItems` · `GET /processes/{processId}/items`
+- [ ] `createProcessItem` · `POST /processes/{processId}/items`
+- [ ] `deleteProcessItem` · `DELETE /processes/{processId}/items/{itemId}`
+
+#### Workflow API · Tasks
+
+- [ ] `listTasksForProcess` · `GET /processes/{processId}/tasks`
+- [ ] `listTasks` · `GET /tasks`
+- [ ] `getTask` · `GET /tasks/{taskId}`
+- [ ] `updateTask` · `PUT /tasks/{taskId}`
+- [ ] `getTaskFormModel` · `GET /tasks/{taskId}/task-form-model`
+- [ ] `listTaskVariables` · `GET /tasks/{taskId}/variables`
+- [ ] `createTaskVariables` · `POST /tasks/{taskId}/variables`
+- [ ] `updateTaskVariable` · `PUT /tasks/{taskId}/variables/{variableName}`
+- [ ] `deleteTaskVariable` · `DELETE /tasks/{taskId}/variables/{variableName}`
+- [ ] `listTaskItems` · `GET /tasks/{taskId}/items`
+- [ ] `createTaskItem` · `POST /tasks/{taskId}/items`
+- [ ] `deleteTaskItem` · `DELETE /tasks/{taskId}/items/{itemId}`
+- [ ] `listTaskCandidates` · `GET /tasks/{taskId}/candidates`
 
 ### Alfresco Node Processor compatibility
 
@@ -170,6 +438,8 @@ Assessment date: 2026-11-27. The goal is to maximize Alfresco throughput and red
     Sources: `restless-platform/.../GrpcContentService.java`, `NodeWriter.java`.
 
     Implemented: small uploads retain immutable chunks in memory up to protoalf.upload.memory-threshold-bytes (default 1 MiB); larger uploads spill into a configurable directory. Aggregate memory payload, temporary bytes and admitted upload counts are bounded independently. Memory pressure falls back to disk; exhausted admission/storage quotas return RESOURCE_EXHAUSTED. Sealed sources reopen for every repository transaction attempt; cleanup covers success, failures, cancellation and shutdown. Settings use Alfresco properties, not MCP application.yml. Details and operational limits are in doc/UPLOADS.md. No live upload benchmark was run.
+
+    Upload clients now cancel unfinished RPCs on source failures, reject terminal success without a response and wait for gRPC readiness before pulling data. Disk spools use locked owner directories with abandoned-file recovery. Failed deletions are retried while retaining quota and admission capacity.
 
     Remaining: add explicit opt-in upload workloads and measure receive/staging/commit time, allocations and disk I/O across small/medium/large files and concurrency levels. Large uploads still spool and reread into the content store. Evaluate a more direct content-store promotion path only if it preserves retryable input, rollback behavior and orphan cleanup. Test real Alfresco rollback/cancellation and storage exhaustion. Benchmark execution remains user-controlled.
 

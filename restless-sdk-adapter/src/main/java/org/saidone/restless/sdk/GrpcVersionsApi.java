@@ -25,8 +25,10 @@ import lombok.AllArgsConstructor;
 import lombok.val;
 import org.alfresco.core.handler.VersionsApiClient;
 import org.alfresco.core.model.*;
+import org.saidone.restless.api.DeleteVersionRequest;
 import org.saidone.restless.api.GetVersionRequest;
 import org.saidone.restless.api.ListVersionPageRequest;
+import org.saidone.restless.api.RevertVersionRequest;
 import org.saidone.restless.api.VersionInfo;
 import org.saidone.restless.client.ContentServiceClient;
 import org.saidone.restless.client.VersionServiceClient;
@@ -41,7 +43,7 @@ import java.util.Map;
 
 import static org.saidone.restless.sdk.SdkPaging.*;
 
-/** SDK version history and content reads backed by the shared gRPC clients. */
+/** SDK version reads and mutations backed by the shared gRPC clients. */
 @AllArgsConstructor
 public final class GrpcVersionsApi implements VersionsApiClient {
 
@@ -98,11 +100,15 @@ public final class GrpcVersionsApi implements VersionsApiClient {
     }
 
     private VersionInfo lookup(String nodeId, String versionId, FieldMask fields, String operation) {
+        validateVersion(nodeId, versionId, operation);
+        return versions.getVersion(GetVersionRequest.newBuilder().setNodeRef(nodeId).setVersionLabel(versionId)
+                .setFields(fields).build());
+    }
+
+    private static void validateVersion(String nodeId, String versionId, String operation) {
         validateId(nodeId, operation);
         if (versionId == null || versionId.isBlank())
             throw SdkErrors.invalid(operation);
-        return versions.getVersion(GetVersionRequest.newBuilder().setNodeRef(nodeId).setVersionLabel(versionId)
-                .setFields(fields).build());
     }
 
     private static VersionEntry entry(VersionInfo info, SdkNodeSelection selection, String operation) {
@@ -122,9 +128,16 @@ public final class GrpcVersionsApi implements VersionsApiClient {
         throw SdkErrors.notImplemented("VersionsApi#createVersionRendition");
     }
 
-    /** {@inheritDoc} @throws feign.FeignException with HTTP 501 */
+    /** Deletes the requested version and returns HTTP 204. */
     @Override public ResponseEntity<Void> deleteVersion(String nodeId, String versionId) {
-        throw SdkErrors.notImplemented("VersionsApi#deleteVersion");
+        val operation = "VersionsApi#deleteVersion";
+        validateVersion(nodeId, versionId, operation);
+        try {
+            versions.deleteVersion(DeleteVersionRequest.newBuilder().setNodeRef(nodeId).setVersionLabel(versionId).build());
+            return ResponseEntity.noContent().build();
+        } catch (StatusRuntimeException e) {
+            throw SdkErrors.from(operation, e, decoder);
+        }
     }
 
     /** {@inheritDoc} @throws feign.FeignException with HTTP 501 */
@@ -157,9 +170,27 @@ public final class GrpcVersionsApi implements VersionsApiClient {
         throw SdkErrors.notImplemented("VersionsApi#requestVersionRenditionDirectAccessUrl");
     }
 
-    /** {@inheritDoc} @throws feign.FeignException with HTTP 501 */
+    /** Promotes the requested version and returns the new version with the requested fields. */
     @Override public ResponseEntity<VersionEntry> revertVersion(String nodeId, String versionId, RevertBody body, List<String> fields) {
-        throw SdkErrors.notImplemented("VersionsApi#revertVersion");
+        val operation = "VersionsApi#revertVersion";
+        validateVersion(nodeId, versionId, operation);
+        if (body == null)
+            throw SdkErrors.invalid(operation);
+        val selection = new SdkNodeSelection(fields, null, true, operation);
+        val selected = SdkNodeSelection.tokens(fields, operation);
+        val request = RevertVersionRequest.newBuilder().setNodeRef(nodeId).setVersionLabel(versionId)
+                .setMajorVersion(Boolean.TRUE.equals(body.isMajorVersion())).setFields(selection.mask());
+        if (body.getComment() != null)
+            request.setComment(body.getComment());
+        try {
+            val result = versions.revertVersion(request.build());
+            val response = entry(result, selection, operation);
+            if (!selected.isEmpty() && !selected.contains("versionComment"))
+                response.getEntry().setVersionComment(null);
+            return ResponseEntity.ok(response);
+        } catch (StatusRuntimeException e) {
+            throw SdkErrors.from(operation, e, decoder);
+        }
     }
 
 }

@@ -31,6 +31,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /** Owns bounded, repeatable upload sources. Quotas cover staging only, not the repository content store. */
@@ -41,7 +43,9 @@ final class UploadStaging implements AutoCloseable {
     private final int concurrency;
     private final Path directory;
     private final Set<Stage> active = new HashSet<>();
-    private long memoryBytes, temporaryBytes;
+    private final Map<Path, Long> residual = new LinkedHashMap<>();
+    private long memoryBytes, temporaryBytes, residualBytes;
+    private UploadSpool spool;
     private boolean closed;
 
     /**
@@ -67,7 +71,7 @@ final class UploadStaging implements AutoCloseable {
         this.memoryLimit = memoryLimit;
         this.temporaryLimit = temporaryLimit;
         this.concurrency = concurrency;
-        this.directory = directory.isBlank() ? null : Path.of(directory);
+        this.directory = Path.of(directory.isBlank() ? System.getProperty("java.io.tmpdir") : directory);
     }
 
     /**
@@ -79,7 +83,8 @@ final class UploadStaging implements AutoCloseable {
     synchronized Stage create() {
         if (closed)
             throw Status.UNAVAILABLE.withDescription("Upload service is stopping").asRuntimeException();
-        if (active.size() >= concurrency)
+        retryResidual();
+        if (active.size() + residual.size() >= concurrency)
             throw Status.RESOURCE_EXHAUSTED.withDescription("Too many active uploads").asRuntimeException();
         val stage = new Stage();
         active.add(stage);
@@ -94,6 +99,7 @@ final class UploadStaging implements AutoCloseable {
     }
 
     private synchronized void reserveTemporary(long bytes) {
+        retryResidual();
         if (bytes > temporaryLimit - temporaryBytes)
             throw Status.RESOURCE_EXHAUSTED.withDescription("Upload temporary storage limit exceeded").asRuntimeException();
         temporaryBytes += bytes;
@@ -113,6 +119,54 @@ final class UploadStaging implements AutoCloseable {
             stages = new ArrayList<>(active);
         }
         stages.forEach(Stage::close);
+        synchronized (this) {
+            retryResidual();
+            if (spool != null) {
+                spool.close();
+                spool = null;
+            }
+        }
+    }
+
+    private synchronized Path createSpool() throws IOException {
+        if (closed)
+            throw new IOException("Upload service is stopping");
+        if (spool == null)
+            spool = UploadSpool.open(directory);
+        return spool.createFile();
+    }
+
+    /** Returns the files and reserved bytes awaiting deletion in this instance. */
+    synchronized long residualFiles() {
+        return residual.size();
+    }
+
+    synchronized long residualBytes() {
+        return residualBytes;
+    }
+
+    private void retryResidual() {
+        if (residual.isEmpty())
+            return;
+        val entries = residual.entrySet().iterator();
+        while (entries.hasNext()) {
+            val entry = entries.next();
+            if (delete(entry.getKey())) {
+                temporaryBytes -= entry.getValue();
+                residualBytes -= entry.getValue();
+                entries.remove();
+            }
+        }
+    }
+
+    private static boolean delete(Path file) {
+        try {
+            Files.deleteIfExists(file);
+            return true;
+        } catch (IOException | SecurityException e) {
+            log.debug("Cannot delete upload staging file {}", file, e);
+            return false;
+        }
     }
 
     /** Holds either immutable Protobuf chunks or a private spool, retained through all transaction attempts. */
@@ -148,10 +202,7 @@ final class UploadStaging implements AutoCloseable {
             reserveTemporary(additional);
             reservedTemporary += additional;
             if (file == null) {
-                if (directory != null)
-                    Files.createDirectories(directory);
-                file = directory == null ? Files.createTempFile("alfresco-upload-", ".tmp")
-                        : Files.createTempFile(directory, "alfresco-upload-", ".tmp");
+                file = createSpool();
                 output = Files.newOutputStream(file);
                 for (val chunk : chunks) chunk.writeTo(output);
                 chunks.clear();
@@ -205,22 +256,18 @@ final class UploadStaging implements AutoCloseable {
                 }
                 output = null;
             }
-            boolean deleted = true;
-            if (file != null) {
-                try {
-                    Files.deleteIfExists(file);
-                } catch (IOException e) {
-                    deleted = false;
-                    log.warn("Cannot delete upload staging file {}", file, e);
-                }
-            }
+            val deleted = file == null || delete(file);
             chunks.clear();
             content = null;
             synchronized (UploadStaging.this) {
                 memoryBytes -= reservedMemory;
-                // A failed deletion retains its quota until restart rather than silently overcommitting disk.
-                if (deleted)
+                if (deleted) {
                     temporaryBytes -= reservedTemporary;
+                } else {
+                    residual.put(file, reservedTemporary);
+                    residualBytes += reservedTemporary;
+                    log.warn("Upload spool cleanup pending: files={}, reservedBytes={}", residual.size(), residualBytes);
+                }
                 active.remove(this);
             }
         }

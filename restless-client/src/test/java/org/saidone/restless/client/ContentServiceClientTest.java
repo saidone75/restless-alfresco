@@ -19,7 +19,12 @@
 package org.saidone.restless.client;
 
 import com.google.protobuf.ByteString;
+import io.grpc.CallOptions;
+import io.grpc.Channel;
+import io.grpc.ClientCall;
 import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
+import io.grpc.MethodDescriptor;
 import io.grpc.Server;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -40,6 +45,8 @@ import org.saidone.restless.api.UploadContentRequest;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import org.junit.jupiter.api.Timeout;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +62,8 @@ class ContentServiceClientTest {
     private final List<UploadContentRequest> uploaded = new ArrayList<>();
     private boolean failBeforePayload;
     private boolean failAfterPayload;
+    private boolean rejectUploadHeader;
+    private final AtomicInteger uploadCancellations = new AtomicInteger();
     private Server server;
     private ManagedChannel channel;
 
@@ -81,9 +90,12 @@ class ContentServiceClientTest {
                 return new StreamObserver<>() {
                     @Override public void onNext(UploadContentRequest request) {
                         uploaded.add(request);
+                        if (rejectUploadHeader && request.hasHeader())
+                            observer.onError(Status.RESOURCE_EXHAUSTED.asRuntimeException());
                     }
 
                     @Override public void onError(Throwable error) {
+                        uploadCancellations.incrementAndGet();
                     }
 
                     @Override public void onCompleted() {
@@ -167,5 +179,69 @@ class ContentServiceClientTest {
             assertThat(request.getData().size()).isBetween(1, 1024 * 1024);
         });
         assertThat(uploaded.stream().mapToInt(request -> request.getData().size()).sum()).isEqualTo(data.length);
+    }
+    @Test
+    @Timeout(5)
+    void uploadFailsWhenServerClosesWithoutAResult() {
+        val emptyResponseChannel = new Channel() {
+            @Override public String authority() {
+                return "test";
+            }
+
+            @Override public <ReqT, RespT> ClientCall<ReqT, RespT> newCall(
+                    MethodDescriptor<ReqT, RespT> method, CallOptions options) {
+                return new ClientCall<>() {
+                    private Listener<RespT> listener;
+
+                    @Override public void start(Listener<RespT> listener, Metadata headers) {
+                        this.listener = listener;
+                    }
+
+                    @Override public void request(int count) {}
+                    @Override public void sendMessage(ReqT message) {}
+                    @Override public void cancel(String message, Throwable cause) {}
+                    @Override public boolean isReady() { return true; }
+
+                    @Override public void halfClose() {
+                        listener.onClose(Status.OK, new Metadata());
+                    }
+                };
+            }
+        };
+        val client = new ContentServiceClient(emptyResponseChannel, TicketProvider.of("FIXED"), Duration.ofSeconds(30));
+        assertThatThrownBy(() -> client.uploadContent(CreateDocumentHeader.getDefaultInstance(), InputStream.nullInputStream()))
+                .isInstanceOfSatisfying(StatusRuntimeException.class,
+                        failure -> assertThat(failure.getStatus().getCode()).isEqualTo(Status.Code.DATA_LOSS));
+    }
+
+    @Test
+    void uncheckedSourceFailureCancelsTheCallAndLeavesTheSourceOpen() {
+        val client = new ContentServiceClient(channel, TicketProvider.of("FIXED"), Duration.ofSeconds(30));
+        val input = new InputStream() {
+            @Override public int read() {
+                throw new IllegalStateException("source failed");
+            }
+
+            @Override public void close() {
+                throw new AssertionError("The caller owns the source");
+            }
+        };
+        assertThatThrownBy(() -> client.uploadContent(CreateDocumentHeader.getDefaultInstance(), input))
+                .isInstanceOf(IllegalStateException.class).hasMessage("source failed");
+        assertThat(uploadCancellations.get()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectedHeaderStopsBeforeReadingTheSource() {
+        rejectUploadHeader = true;
+        val client = new ContentServiceClient(channel, TicketProvider.of("FIXED"), Duration.ofSeconds(30));
+        val input = new InputStream() {
+            @Override public int read() {
+                throw new AssertionError("The source must not be read after rejection");
+            }
+        };
+        assertThatThrownBy(() -> client.uploadContent(CreateDocumentHeader.getDefaultInstance(), input))
+                .isInstanceOfSatisfying(StatusRuntimeException.class,
+                        failure -> assertThat(failure.getStatus().getCode()).isEqualTo(Status.Code.RESOURCE_EXHAUSTED));
     }
 }
