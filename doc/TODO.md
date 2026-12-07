@@ -40,6 +40,8 @@ Review date: 2026-11-26. Only outstanding work is listed.
 
     Keep the single-channel default until representative measurements support changing it. Remaining work: repeat the plaintext profile to establish run-to-run variability, compare one/four channels under identical plaintext settings, profile small-request fixed costs, validate realistic WAN, mixed upload/download and slow-client workloads, and tune deployment-specific channel counts. A controlled paired TLS/plaintext experiment is needed to quantify encryption overhead. Current local measurements do not isolate the connection bottleneck or explain the entire REST/gRPC gap.
 
+    The 2026-12-07 run at revision `5d4dc84` used one content channel and completed 3,696 measured requests. At 100 MiB and concurrency 4, gRPC reached 1,447 MiB/s versus 1,584 MiB/s for REST, with p95 of 287 versus 277 ms. Prioritize a controlled 100 MiB comparison on the same revision, host, fixture, authentication, logging, warmup and TLS settings. Alternate 1, 4, 4 and 1 content channels and measure concurrency 1 and 4 in each run. Record MiB/s and per-repetition p95. Use the resulting profile for performance item 10.
+
 3. **Reuse extracted text across paged reads.**
 
     Source: `restless-platform/.../ContentFetcher.java`, `toText`.
@@ -401,7 +403,7 @@ Assessment date: 2026-11-27. The goal is to maximize Alfresco throughput and red
 
     Mapping skips unselected aspects, parent resolution/permission checks and property conversion. Search name-only mapping uses getProperty rather than getProperties. Listings reuse FileInfo and skip extra mapper work, but the underlying Alfresco listing may still fetch metadata internally. Unit tests cover omitted repository calls, complete-response compatibility, content-store URL filtering, denied parents, deleted search results and client mask presence over gRPC. No throughput improvement is claimed yet.
 
-    The runners select name/properties explicitly for listings, with matching REST id/name/properties selection and listingFields recorded in configuration. The selected 15:39 UTC baseline validates this workload on live ACS; historical full-response results stay separate. Remaining: controlled full-versus-projected measurements, search profiles and separate service-call, SQL, allocation and response-size profiling. Alfresco caches mean service calls do not necessarily correspond to SQL queries. Validate realistic ACLs and isolate the effect on throughput and p95.
+    The runners select name/properties explicitly for listings, with matching REST id/name/properties selection and listingFields recorded in configuration. The selected 15:39 UTC baseline validates this workload on live ACS; historical full-response results stay separate. Remaining: controlled full-versus-projected measurements, search profiles and separate service-call, SQL, allocation and response-size profiling. Alfresco caches mean service calls do not necessarily correspond to SQL queries. Validate realistic ACLs and isolate the effect on throughput and p95. Benchmark the actual Vault include set and narrow `path` and `isLocked` reads. Compare equivalent official SDK responses on ACS and measure repository calls, throughput and p95.
 
 2. **Follow-up: profile optimized listings with heterogeneous ACLs.**
 
@@ -472,6 +474,8 @@ Assessment date: 2026-11-27. The goal is to maximize Alfresco throughput and red
     Implemented: lazy buffers use positive content size capped at 1 MiB, with an 8 KiB fallback for zero/unknown size. A 10 KiB download uses a 10 KiB buffer; streams still read to EOF regardless of the metadata hint. Tests cover partial reads, empty streams, inconsistent sizes and very large size hints; existing backpressure and cancellation tests remain in place. The selected 15:39 UTC baseline exercised downloads successfully; allocation savings and isolated before/after performance remain unmeasured.
 
     Remaining: measure allocations/GC, throughput and p95 on 10 KiB / 1 MiB / 100 MiB fixtures and mixed workloads. Confirm reduced buffer allocation improves small-request behavior without hurting large transfers. Profile ByteString copies and compare chunk sizes only if measurements justify further changes.
+
+    For the 100 MiB profile at concurrency 1 and 4, measure storage read time, time waiting for `isReady()`, executor queue delay and allocations from `ByteString.copyFrom`. If transport wait dominates, test HTTP/2 flow-control settings. If copying and allocations dominate, compare 64, 256 and 1,024 KiB chunks at a fixed channel count. Change one parameter per experiment. Require a repeatable gain without regressions in single-download p95, memory use, or official SDK behavior. Include cancellation and byte-range checks.
 
 11. **Measure the cost of per-call diagnostic logging.**
 
