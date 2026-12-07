@@ -239,6 +239,26 @@ public class NodeServiceClient {
                 .setNodeRef(nodeRef).setPermanent(permanent).build()));
     }
 
+    /** Creates a typed peer association without replaying the mutation. */
+    public PeerAssociation createAssociation(NodeAssociationRequest request) {
+        return support.callOnce(stub, authenticated -> authenticated.createAssociation(request));
+    }
+
+    /** Removes the matching peer associations without replaying the mutation. */
+    public void removeAssociation(NodeAssociationRequest request) {
+        support.callOnce(stub, authenticated -> authenticated.removeAssociation(request));
+    }
+
+    /** Reads one page of outgoing peer associations. */
+    public NodeAssociationPage getTargetAssocs(ListNodeAssociationsRequest request) {
+        return support.call(stub, authenticated -> authenticated.getTargetAssocs(request));
+    }
+
+    /** Reads one page of incoming peer associations. */
+    public NodeAssociationPage getSourceAssocs(ListNodeAssociationsRequest request) {
+        return support.call(stub, authenticated -> authenticated.getSourceAssocs(request));
+    }
+
     private static NodeRefRequest nodeRef(String nodeRef) {
         return NodeRefRequest.newBuilder().setNodeRef(nodeRef).build();
     }

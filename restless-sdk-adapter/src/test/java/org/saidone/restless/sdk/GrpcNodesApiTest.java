@@ -19,6 +19,7 @@
 package org.saidone.restless.sdk;
 
 import feign.FeignException;
+import org.alfresco.core.model.AssociationBody;
 import org.alfresco.core.model.NodeBodyCreate;
 import feign.Request;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,6 +69,9 @@ class GrpcNodesApiTest {
     private final AtomicReference<GetNodeRequest> reading = new AtomicReference<>();
     private final AtomicReference<CreateNodeRequest> creating = new AtomicReference<>();
     private final AtomicReference<DeleteNodeRequest> deleting = new AtomicReference<>();
+    private final AtomicReference<NodeAssociationRequest> association = new AtomicReference<>();
+    private final AtomicReference<ListNodeAssociationsRequest> outgoing = new AtomicReference<>();
+    private final AtomicReference<ListNodeAssociationsRequest> incoming = new AtomicReference<>();
     private final AtomicReference<UpdateNodeRequest> updating = new AtomicReference<>();
     private boolean legacy;
     private boolean empty;
@@ -105,6 +109,35 @@ class GrpcNodesApiTest {
                         deleting.set(request);
                         observer.onNext(DeleteNodeResponse.getDefaultInstance());
                         observer.onCompleted();
+                    }
+
+                    @Override public void createAssociation(NodeAssociationRequest request, StreamObserver<PeerAssociation> observer) {
+                        association.set(request);
+                        observer.onNext(PeerAssociation.getDefaultInstance());
+                        observer.onCompleted();
+                    }
+
+                    @Override public void removeAssociation(NodeAssociationRequest request, StreamObserver<RemoveAssociationResponse> observer) {
+                        association.set(request);
+                        observer.onNext(RemoveAssociationResponse.getDefaultInstance());
+                        observer.onCompleted();
+                    }
+
+                    @Override public void getTargetAssocs(ListNodeAssociationsRequest request, StreamObserver<NodeAssociationPage> observer) {
+                        outgoing.set(request);
+                        observer.onNext(associationPage());
+                        observer.onCompleted();
+                    }
+
+                    @Override public void getSourceAssocs(ListNodeAssociationsRequest request, StreamObserver<NodeAssociationPage> observer) {
+                        incoming.set(request);
+                        observer.onNext(associationPage());
+                        observer.onCompleted();
+                    }
+
+                    private NodeAssociationPage associationPage() {
+                        return NodeAssociationPage.newBuilder().setHasMoreItems(true).setTotalItems(4)
+                                .addEntries(AssociatedNode.newBuilder().setAssociationType("cm:references").setNode(snapshot())).build();
                     }
                 })
                 .addService(new FileFolderServiceGrpc.FileFolderServiceImplBase() {
@@ -456,9 +489,40 @@ class GrpcNodesApiTest {
     }
 
     @Test
+    void peerAssociationsUseDirectionalCallsAndRespectProjection() {
+        val body = new AssociationBody().targetId("target").assocType("cm:references");
+        val create = api.createAssociation("source", body, List.of("targetId"));
+        assertEquals(201, create.getStatusCode().value());
+        assertEquals("target", create.getBody().getEntry().getTargetId());
+        assertNull(create.getBody().getEntry().getAssocType());
+        assertEquals(NodeAssociationRequest.newBuilder().setSourceRef("source").setTargetRef("target")
+                .setAssociationType("cm:references").build(), association.get());
+
+        val targets = api.listTargetAssociations("source", "(assocType = 'cm:references')", null, 2, 1, null)
+                .getBody().getList();
+        assertEquals("cm:references", outgoing.get().getAssociationType());
+        assertEquals(2, outgoing.get().getSkipCount());
+        assertEquals(1, outgoing.get().getMaxItems());
+        assertEquals(4L, targets.getPagination().getTotalItems());
+        assertEquals(true, targets.getPagination().isHasMoreItems());
+        assertEquals("cm:references", targets.getEntries().get(0).getEntry().getAssociation().getAssocType());
+
+        val sources = api.listSourceAssociations("target", null, null, null, null, List.of("id"))
+                .getBody().getList();
+        assertEquals("target", incoming.get().getNodeRef());
+        assertNull(sources.getEntries().get(0).getEntry().getAssociation());
+        assertEquals(204, api.deleteAssociation("source", "target", null).getStatusCode().value());
+        assertEquals("", association.get().getAssociationType());
+        assertEquals(400, assertThrows(FeignException.class,
+                () -> api.listSourceAssociations("target", "(assocType='cm:references' OR isFile=true)", null, null, null, null)).status());
+    }
+
+    @Test
     void everyOtherSdkNodesMethodExplicitlyReturns501() throws Exception {
         for (val method : NodesApi.class.getMethods()) {
-            if (Set.of("lockNode", "unlockNode", "checkoutNode", "cancelCheckoutNode", "getNode", "listNodeChildren", "deleteNode", "getNodeContent", "updateNodeContent", "createNode", "updateNode", "copyNode", "moveNode").contains(method.getName()))
+            if (Set.of("lockNode", "unlockNode", "checkoutNode", "cancelCheckoutNode", "getNode", "listNodeChildren", "deleteNode",
+                    "getNodeContent", "updateNodeContent", "createNode", "updateNode", "copyNode", "moveNode",
+                    "createAssociation", "listTargetAssociations", "deleteAssociation", "listSourceAssociations").contains(method.getName()))
                 continue;
             val failure = assertThrows(InvocationTargetException.class, () -> method.invoke(api, new Object[method.getParameterCount()]));
             assertEquals(501, assertInstanceOf(FeignException.class, failure.getCause()).status(), method.getName());
