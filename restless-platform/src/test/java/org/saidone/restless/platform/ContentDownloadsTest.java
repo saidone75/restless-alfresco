@@ -20,6 +20,7 @@ package org.saidone.restless.platform;
 
 import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
+import lombok.Setter;
 import lombok.val;
 import org.alfresco.service.cmr.repository.ContentReader;
 import org.saidone.restless.api.DownloadRange;
@@ -163,18 +164,16 @@ class ContentDownloadsTest {
         final List<DownloadContentResponse> messages = new CopyOnWriteArrayList<>();
         final CountDownLatch firstData = new CountDownLatch(1);
         final CountDownLatch terminal = new CountDownLatch(1);
-        volatile Runnable onReady;
-        volatile Runnable onCancel;
+        @Setter(onMethod_ = @Override) private volatile Runnable onReadyHandler;
+        @Setter(onMethod_ = @Override) private volatile Runnable onCancelHandler;
         volatile Throwable error;
         volatile boolean completed;
         volatile boolean pauseAfterData;
 
-        void resume() { ready.set(true); onReady.run(); }
-        void cancel() { cancelled.set(true); onCancel.run(); }
+        void resume() { ready.set(true); onReadyHandler.run(); }
+        void cancel() { cancelled.set(true); onCancelHandler.run(); }
         @Override public boolean isReady() { return ready.get(); }
         @Override public boolean isCancelled() { return cancelled.get(); }
-        @Override public void setOnReadyHandler(Runnable handler) { onReady = handler; }
-        @Override public void setOnCancelHandler(Runnable handler) { onCancel = handler; }
         @Override public void onNext(DownloadContentResponse value) {
             assertTrue(ready.get(), "Sent while transport was not ready");
             messages.add(value);

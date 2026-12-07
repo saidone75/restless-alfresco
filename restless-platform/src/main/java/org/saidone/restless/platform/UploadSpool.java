@@ -18,6 +18,7 @@
 
 package org.saidone.restless.platform;
 
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
@@ -36,7 +37,7 @@ import java.util.UUID;
 
 /** Owns a private spool directory and recovers abandoned directories when acquiring a new spool. */
 @Slf4j
-@RequiredArgsConstructor
+@RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 final class UploadSpool implements AutoCloseable {
 
     static final String ROOT_NAME = "restless-upload-spool";
