@@ -23,10 +23,20 @@ import feign.codec.ErrorDecoder;
 import org.saidone.restless.api.ListNavigation;
 import lombok.AllArgsConstructor;
 import lombok.val;
+import org.alfresco.core.model.Association;
+import org.alfresco.core.model.AssociationBody;
+import org.alfresco.core.model.AssociationEntry;
+import org.alfresco.core.model.AssociationInfo;
 import org.alfresco.core.model.Node;
+import org.alfresco.core.model.NodeAssociation;
+import org.alfresco.core.model.NodeAssociationEntry;
+import org.alfresco.core.model.NodeAssociationPaging;
+import org.alfresco.core.model.NodeAssociationPagingList;
 import org.alfresco.core.model.NodeBodyLock;
 import org.saidone.restless.api.NodeActionRequest;
 import org.saidone.restless.api.LockNodeRequest;
+import org.saidone.restless.api.ListNodeAssociationsRequest;
+import org.saidone.restless.api.NodeAssociationRequest;
 import org.alfresco.core.model.NodeBodyCreate;
 import org.alfresco.core.model.NodeBodyUpdate;
 import org.alfresco.core.model.NodeBodyCopy;
@@ -67,6 +77,7 @@ import java.util.function.Supplier;
 public class GrpcNodesApi extends UnsupportedNodesApi {
 
     private static final Pattern NODE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|-root-|-my-|-shared-");
+    private static final Pattern ASSOCIATION_FILTER = Pattern.compile("assocType\\s*=\\s*'([^']+)'", Pattern.CASE_INSENSITIVE);
 
     private final NodeServiceClient nodes;
     private final FileFolderServiceClient files;
@@ -158,6 +169,97 @@ public class GrpcNodesApi extends UnsupportedNodesApi {
         } catch (StatusRuntimeException e) {
             throw SdkErrors.from(operation, e, errorDecoder);
         }
+    }
+
+    /** Creates a peer association and returns the selected association fields with HTTP 201. */
+    @Override public ResponseEntity<AssociationEntry> createAssociation(String nodeId, AssociationBody body, List<String> fields) {
+        val operation = "NodesApi#createAssociation";
+        validateId(nodeId, operation);
+        if (body == null || body.getAssocType() == null || body.getAssocType().isBlank())
+            throw SdkErrors.invalid(operation);
+        validateId(body.getTargetId(), operation);
+        val selected = SdkNodeSelection.tokens(fields, operation);
+        try {
+            nodes.createAssociation(NodeAssociationRequest.newBuilder().setSourceRef(nodeId)
+                    .setTargetRef(body.getTargetId()).setAssociationType(body.getAssocType()).build());
+            val association = new Association();
+            if (selected.isEmpty() || selected.contains("targetId"))
+                association.setTargetId(body.getTargetId());
+            if (selected.isEmpty() || selected.contains("assocType"))
+                association.setAssocType(body.getAssocType());
+            return ResponseEntity.status(201).body(new AssociationEntry().entry(association));
+        } catch (StatusRuntimeException e) {
+            throw SdkErrors.from(operation, e, errorDecoder);
+        }
+    }
+
+    /** Deletes the matching peer associations and returns HTTP 204. */
+    @Override public ResponseEntity<Void> deleteAssociation(String nodeId, String targetId, String assocType) {
+        val operation = "NodesApi#deleteAssociation";
+        validateId(nodeId, operation);
+        validateId(targetId, operation);
+        val request = NodeAssociationRequest.newBuilder().setSourceRef(nodeId).setTargetRef(targetId);
+        if (assocType != null)
+            request.setAssociationType(assocType);
+        try {
+            nodes.removeAssociation(request.build());
+            return ResponseEntity.noContent().build();
+        } catch (StatusRuntimeException e) {
+            throw SdkErrors.from(operation, e, errorDecoder);
+        }
+    }
+
+    /** Lists target nodes linked from the supplied source. */
+    @Override public ResponseEntity<NodeAssociationPaging> listTargetAssociations(String nodeId, String where,
+            List<String> include, Integer skipCount, Integer maxItems, List<String> fields) {
+        return listPeerAssociations(nodeId, where, include, skipCount, maxItems, fields, true);
+    }
+
+    /** Lists source nodes linked to the supplied target. */
+    @Override public ResponseEntity<NodeAssociationPaging> listSourceAssociations(String nodeId, String where,
+            List<String> include, Integer skipCount, Integer maxItems, List<String> fields) {
+        return listPeerAssociations(nodeId, where, include, skipCount, maxItems, fields, false);
+    }
+
+    private ResponseEntity<NodeAssociationPaging> listPeerAssociations(String nodeId, String where,
+            List<String> include, Integer skipCount, Integer maxItems, List<String> fields, boolean outgoing) {
+        val operation = outgoing ? "NodesApi#listTargetAssociations" : "NodesApi#listSourceAssociations";
+        validateId(nodeId, operation);
+        val skip = SdkPaging.skip(skipCount);
+        val max = SdkPaging.max(maxItems);
+        SdkPaging.validatePage(skip, max, operation);
+        val selected = new SdkNodeSelection(fields, include, false, operation);
+        val explicitFields = SdkNodeSelection.tokens(fields, operation);
+        val includeAssociation = explicitFields.isEmpty() || explicitFields.contains("association");
+        val request = ListNodeAssociationsRequest.newBuilder().setNodeRef(nodeId)
+                .setAssociationType(associationFilter(where, operation)).setSkipCount(skip)
+                .setMaxItems(max).setFields(selected.mask()).build();
+        try {
+            val page = outgoing ? nodes.getTargetAssocs(request) : nodes.getSourceAssocs(request);
+            val entries = page.getEntriesList().stream().map(associated -> {
+                val mapped = SdkNodeMapper.map(new NodeAssociation(), associated.getNode(), selected, false, operation);
+                if (includeAssociation)
+                    mapped.setAssociation(new AssociationInfo().assocType(associated.getAssociationType()));
+                return new NodeAssociationEntry().entry(mapped);
+            }).toList();
+            val pagination = SdkPaging.pagination(skip, max, entries.size(), page.getTotalItems(), page.getHasMoreItems());
+            return ResponseEntity.ok(new NodeAssociationPaging()._list(new NodeAssociationPagingList()
+                    .entries(entries).pagination(pagination)));
+        } catch (StatusRuntimeException e) {
+            throw SdkErrors.from(operation, e, errorDecoder);
+        }
+    }
+
+    private static String associationFilter(String where, String operation) {
+        if (where == null)
+            return "";
+        val expression = where.strip();
+        val predicate = expression.startsWith("(") && expression.endsWith(")")
+                ? expression.substring(1, expression.length() - 1).strip() : expression;
+        val match = ASSOCIATION_FILTER.matcher(predicate);
+        if (!match.matches() || match.group(1).isBlank())
+            throw SdkErrors.invalid(operation);
+        return match.group(1);
     }
 
     /**

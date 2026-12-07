@@ -21,11 +21,17 @@ package org.saidone.restless.platform;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import lombok.val;
+import org.alfresco.model.ContentModel;
 import org.alfresco.repo.lock.mem.Lifetime;
 import org.alfresco.service.ServiceRegistry;
 import org.alfresco.service.cmr.lock.LockType;
+import org.alfresco.service.cmr.repository.AssociationExistsException;
 import org.alfresco.service.cmr.repository.NodeRef;
 import org.alfresco.service.cmr.repository.NodeService;
+import org.alfresco.service.namespace.NamespaceService;
+import org.alfresco.service.namespace.NamespaceException;
+import org.alfresco.service.namespace.QName;
+import org.alfresco.service.namespace.RegexQNamePattern;
 import org.saidone.restless.api.*;
 
 import java.util.List;
@@ -48,6 +54,93 @@ import java.util.function.UnaryOperator;
  */
 public final class GrpcNodeService extends NodeServiceGrpc.NodeServiceImplBase {
 
+    /** Creates a typed peer association from the source node to the target node. */
+    @Override public void createAssociation(NodeAssociationRequest request, StreamObserver<PeerAssociation> observer) {
+        support.write(observer, () -> {
+            val source = support.ref(request.getSourceRef());
+            val target = support.ref(request.getTargetRef());
+            val type = associationType(request.getAssociationType());
+            try {
+                services.getNodeService().createAssociation(source, target, type);
+            } catch (AssociationExistsException e) {
+                throw Status.ALREADY_EXISTS.withDescription("The peer association already exists").asRuntimeException();
+            }
+            return PeerAssociation.newBuilder().setTargetRef(target.toString())
+                    .setAssociationType(type.toPrefixString(services.getNamespaceService())).build();
+        });
+    }
+
+    /** Removes associations between the two nodes, optionally restricted to one association type. */
+    @Override public void removeAssociation(NodeAssociationRequest request, StreamObserver<RemoveAssociationResponse> observer) {
+        support.write(observer, () -> {
+            val source = support.ref(request.getSourceRef());
+            val target = support.ref(request.getTargetRef());
+            val nodes = services.getNodeService();
+            val type = request.getAssociationType().isEmpty() ? RegexQNamePattern.MATCH_ALL : associationType(request.getAssociationType());
+            var found = false;
+            for (val association : nodes.getTargetAssocs(source, type)) {
+                if (!target.equals(association.getTargetRef()))
+                    continue;
+                nodes.removeAssociation(source, target, association.getTypeQName());
+                found = true;
+            }
+            if (!found)
+                throw Status.NOT_FOUND.withDescription("No matching peer association").asRuntimeException();
+            return RemoveAssociationResponse.getDefaultInstance();
+        });
+    }
+
+    /** Lists the readable target nodes of outgoing peer associations in repository order. */
+    @Override public void getTargetAssocs(ListNodeAssociationsRequest request, StreamObserver<NodeAssociationPage> observer) {
+        support.execute(observer, () -> listPeerAssociations(request, true));
+    }
+
+    /** Lists the readable source nodes of incoming peer associations in repository order. */
+    @Override public void getSourceAssocs(ListNodeAssociationsRequest request, StreamObserver<NodeAssociationPage> observer) {
+        support.execute(observer, () -> listPeerAssociations(request, false));
+    }
+
+    private NodeAssociationPage listPeerAssociations(ListNodeAssociationsRequest request, boolean outgoing) {
+        val skip = request.getSkipCount();
+        val max = GrpcServiceSupport.pageSize(skip, request.getMaxItems());
+        val ref = support.ref(request.getNodeRef());
+        val nodes = services.getNodeService();
+        val type = request.getAssociationType().isEmpty() ? RegexQNamePattern.MATCH_ALL : associationType(request.getAssociationType());
+        val associations = outgoing ? nodes.getTargetAssocs(ref, type) : nodes.getSourceAssocs(ref, type);
+        val fields = NodeFields.from(request.hasFields() ? request.getFields() : null);
+        val namespaces = services.getNamespaceService();
+        val page = NodeAssociationPage.newBuilder();
+        var total = 0;
+        for (val association : associations) {
+            val associationType = association.getTypeQName();
+            if (NamespaceService.SYSTEM_MODEL_1_0_URI.equals(associationType.getNamespaceURI()))
+                continue;
+            val index = total++;
+            if (index >= skip && index < skip + max) {
+                val peer = outgoing ? association.getTargetRef() : association.getSourceRef();
+                page.addEntries(AssociatedNode.newBuilder().setNode(mapper.map(peer, fields))
+                        .setAssociationType(associationType.toPrefixString(namespaces)));
+            }
+        }
+        return page.setTotalItems(total).setHasMoreItems(total > skip + max).build();
+    }
+
+    private QName associationType(String name) {
+        if (name.isBlank())
+            throw new IllegalArgumentException("Missing association type");
+        val namespaces = services.getNamespaceService();
+        QName type;
+        try {
+            type = name.startsWith("{") ? QName.createQName(name) : QName.createQName(name, namespaces);
+        } catch (NamespaceException | IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid association type", e);
+        }
+        if (NamespaceService.SYSTEM_MODEL_1_0_URI.equals(type.getNamespaceURI())
+                || services.getDictionaryService().getAssociation(type) == null)
+            throw new IllegalArgumentException("Unknown or invalid association type");
+        return type;
+    }
+
     /**
      * Applies a repository lock and maps the resulting node in the write transaction.
      *
@@ -59,7 +152,7 @@ public final class GrpcNodeService extends NodeServiceGrpc.NodeServiceImplBase {
             val fields = NodeFields.writeResponse(request.hasFields() ? request.getFields() : null);
             val ref = support.ref(request.getNodeRef());
             val type = services.getNodeService().getType(ref);
-            if (!services.getDictionaryService().isSubClass(type, org.alfresco.model.ContentModel.TYPE_CONTENT)
+            if (!services.getDictionaryService().isSubClass(type, ContentModel.TYPE_CONTENT)
                     || request.getTimeToExpire() < 0)
                 throw new IllegalArgumentException("Expected a content node and a non-negative lock duration");
             val lockType = request.getFull() ? LockType.READ_ONLY_LOCK : LockType.WRITE_LOCK;

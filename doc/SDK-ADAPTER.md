@@ -34,6 +34,8 @@ This is an initial, partial implementation. **Unsupported operations and options
 | `copyNode`, `moveNode` | Copy or move to the supplied parent with an optional new name. Return 201 and 200 respectively. |
 | `lockNode`, `unlockNode` | Native repository locking with SDK lock type, lifetime and expiration options |
 | `checkoutNode`, `cancelCheckoutNode` | Native checkout returning the working copy and cancellation returning the original node |
+| `createAssociation`, `deleteAssociation` | Create a typed peer association (201) or remove associations between the given nodes (204). Omit the deletion type to remove all matching associations. |
+| `listTargetAssociations`, `listSourceAssociations` | Page outgoing or incoming peer associations, with optional `where=(assocType='cm:references')` filtering, node includes and field selection. |
 | Other NodesApi operations | 501 before repository work |
 | `createTicket`, `validateTicket`, `deleteTicket` | Native Alfresco ticket login, validation and revocation. Return 201, 200 and 204 respectively. |
 | `PeopleApi.getPerson` | Native person lookup by ID or `-me-`, including `capabilities.isAdmin` and flat field selection |

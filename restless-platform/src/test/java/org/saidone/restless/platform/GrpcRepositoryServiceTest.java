@@ -43,6 +43,7 @@ import org.alfresco.service.cmr.lock.NodeLockedException;
 import org.alfresco.service.cmr.model.FileExistsException;
 import org.alfresco.service.cmr.model.FileFolderService;
 import org.alfresco.service.cmr.model.FileInfo;
+import org.alfresco.service.cmr.repository.AssociationRef;
 import org.alfresco.service.cmr.repository.ChildAssociationRef;
 import org.alfresco.service.cmr.repository.ContentData;
 import org.alfresco.service.cmr.repository.ContentService;
@@ -56,6 +57,7 @@ import org.alfresco.service.cmr.security.AccessStatus;
 import org.alfresco.service.cmr.security.PermissionService;
 import org.alfresco.service.namespace.NamespaceService;
 import org.alfresco.service.namespace.QName;
+import org.alfresco.service.namespace.RegexQNamePattern;
 import org.alfresco.service.transaction.TransactionService;
 import org.alfresco.util.Pair;
 import org.junit.jupiter.api.AfterEach;
@@ -114,6 +116,46 @@ class GrpcRepositoryServiceTest {
         public void onCompleted() {
             complete = true;
         }
+    }
+
+    @Test
+    void peerAssociationPagesSkipSystemTypesAndRemovalOnlyAffectsTheSpecifiedTarget() {
+        val services = repository(null);
+        val namespaces = mock(NamespaceService.class);
+        when(services.getNamespaceService()).thenReturn(namespaces);
+        when(namespaces.getPrefixes(NamespaceService.CONTENT_MODEL_1_0_URI)).thenReturn(List.of("cm"));
+        val nodes = services.getNodeService();
+        val source = new NodeRef("workspace://SpacesStore/source");
+        val target = new NodeRef("workspace://SpacesStore/target");
+        val other = new NodeRef("workspace://SpacesStore/other");
+        val references = QName.createQName(NamespaceService.CONTENT_MODEL_1_0_URI, "references");
+        val parts = QName.createQName(NamespaceService.CONTENT_MODEL_1_0_URI, "parts");
+        val hidden = QName.createQName(NamespaceService.SYSTEM_MODEL_1_0_URI, "hidden");
+        when(nodes.getTargetAssocs(source, RegexQNamePattern.MATCH_ALL)).thenReturn(List.of(
+                new AssociationRef(source, hidden, other),
+                new AssociationRef(source, references, target),
+                new AssociationRef(source, parts, target),
+                new AssociationRef(source, references, other)));
+        val service = new GrpcNodeService(services);
+        val context = Context.current().withValue(TicketInterceptor.USER, "writer");
+        val page = new Result<NodeAssociationPage>();
+        val request = ListNodeAssociationsRequest.newBuilder().setNodeRef("source").setSkipCount(1)
+                .setMaxItems(1).setFields(FieldMask.getDefaultInstance()).build();
+        context.run(() -> service.getTargetAssocs(request, page));
+        assertNull(page.error);
+        assertEquals(3L, page.value.getTotalItems());
+        assertTrue(page.value.getHasMoreItems());
+        assertEquals("cm:parts", page.value.getEntries(0).getAssociationType());
+        assertEquals(target.toString(), page.value.getEntries(0).getNode().getNodeRef());
+
+        val removed = new Result<RemoveAssociationResponse>();
+        val removal = NodeAssociationRequest.newBuilder().setSourceRef("source").setTargetRef("target").build();
+        context.run(() -> service.removeAssociation(removal, removed));
+        assertNull(removed.error);
+        assertTrue(removed.complete);
+        verify(nodes).removeAssociation(source, target, references);
+        verify(nodes).removeAssociation(source, target, parts);
+        verify(nodes, never()).removeAssociation(eq(source), eq(other), any(QName.class));
     }
 
     @Test

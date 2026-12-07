@@ -171,10 +171,6 @@ Candidate operations for review. Each checkbox represents one REST operation mis
 - [ ] `listSecondaryChildren` · `GET /nodes/{nodeId}/secondary-children`
 - [ ] `deleteSecondaryChildAssociation` · `DELETE /nodes/{nodeId}/secondary-children/{childId}`
 - [ ] `listParents` · `GET /nodes/{nodeId}/parents`
-- [ ] `createAssociation` · `POST /nodes/{nodeId}/targets`
-- [ ] `listTargetAssociations` · `GET /nodes/{nodeId}/targets`
-- [ ] `deleteAssociation` · `DELETE /nodes/{nodeId}/targets/{targetId}`
-- [ ] `listSourceAssociations` · `GET /nodes/{nodeId}/sources`
 
 #### Renditions
 

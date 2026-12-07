@@ -74,7 +74,7 @@ final class SdkErrors {
             case ALREADY_EXISTS, ABORTED -> 409;
             case FAILED_PRECONDITION -> switch (operation) {
                 case "NodesApi#deleteNode" -> 409;
-                case "VersionsApi#deleteVersion", "VersionsApi#revertVersion" -> 422;
+                case "VersionsApi#deleteVersion", "VersionsApi#revertVersion", "NodesApi#createAssociation" -> 422;
                 default -> 412;
             };
             case RESOURCE_EXHAUSTED -> 429;

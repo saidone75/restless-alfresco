@@ -90,12 +90,30 @@ service NodeService {
  rpc AddAspect(AddAspectRequest) returns (Node);
  rpc RemoveAspect(RemoveAspectRequest) returns (Node);
  rpc DeleteNode(DeleteNodeRequest) returns (DeleteNodeResponse);
+ rpc CreateAssociation(NodeAssociationRequest) returns (PeerAssociation);
+ rpc RemoveAssociation(NodeAssociationRequest) returns (RemoveAssociationResponse);
+ rpc GetTargetAssocs(ListNodeAssociationsRequest) returns (NodeAssociationPage);
+ rpc GetSourceAssocs(ListNodeAssociationsRequest) returns (NodeAssociationPage);
  // Convenience extensions: snapshot and atomic metadata update across several Alfresco operations.
  rpc GetNode(GetNodeRequest) returns (Node);
  rpc UpdateNode(UpdateNodeRequest) returns (Node);
  rpc UpdateNodePermissions(UpdateNodeRequest) returns (Node);
  rpc UpdateNodeProjected(UpdateNodeRequest) returns (Node);
 }
+
+// An omitted association type on removal selects all types between the two nodes.
+message NodeAssociationRequest { string source_ref = 1; string target_ref = 2; string association_type = 3; }
+message PeerAssociation { string target_ref = 1; string association_type = 2; }
+message RemoveAssociationResponse {}
+message ListNodeAssociationsRequest {
+ string node_ref = 1;
+ string association_type = 2;
+ int32 skip_count = 3;
+ int32 max_items = 4;
+ google.protobuf.FieldMask fields = 5;
+}
+message AssociatedNode { Node node = 1; string association_type = 2; }
+message NodeAssociationPage { repeated AssociatedNode entries = 1; bool has_more_items = 2; int64 total_items = 3; }
 
 service NodeArchiveService {
  rpc GetArchivedNode(ArchivedNodeRequest) returns (Node);
