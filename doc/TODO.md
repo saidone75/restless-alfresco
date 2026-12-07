@@ -171,6 +171,8 @@ Assessment date: 2026-11-27. The goal is to maximize Alfresco throughput and red
 
     Implemented: small uploads retain immutable chunks in memory up to protoalf.upload.memory-threshold-bytes (default 1 MiB); larger uploads spill into a configurable directory. Aggregate memory payload, temporary bytes and admitted upload counts are bounded independently. Memory pressure falls back to disk; exhausted admission/storage quotas return RESOURCE_EXHAUSTED. Sealed sources reopen for every repository transaction attempt; cleanup covers success, failures, cancellation and shutdown. Settings use Alfresco properties, not MCP application.yml. Details and operational limits are in doc/UPLOADS.md. No live upload benchmark was run.
 
+    Upload clients now cancel unfinished RPCs on source failures, reject terminal success without a response and wait for gRPC readiness before pulling data. Disk spools use locked owner directories with abandoned-file recovery. Failed deletions are retried while retaining quota and admission capacity.
+
     Remaining: add explicit opt-in upload workloads and measure receive/staging/commit time, allocations and disk I/O across small/medium/large files and concurrency levels. Large uploads still spool and reread into the content store. Evaluate a more direct content-store promotion path only if it preserves retryable input, rollback behavior and orphan cleanup. Test real Alfresco rollback/cancellation and storage exhaustion. Benchmark execution remains user-controlled.
 
 7. **Medium priority: separate concurrency limits by workload.**

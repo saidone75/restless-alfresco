@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Future;
@@ -50,8 +51,8 @@ class UploadStagingTest {
     }
 
     private long files() throws IOException {
-        try (val paths = Files.list(directory)) {
-            return paths.count();
+        try (val paths = Files.walk(directory)) {
+            return paths.filter(path -> path.getFileName().toString().endsWith(".tmp")).count();
         }
     }
 
@@ -208,5 +209,55 @@ class UploadStagingTest {
         assertThrows(IllegalArgumentException.class, () -> new UploadStaging(1, -1, 1, 1, ""));
         assertThrows(IllegalArgumentException.class, () -> new UploadStaging(1, 1, 0, 1, ""));
         assertThrows(IllegalArgumentException.class, () -> new UploadStaging(1, 1, 1, 0, ""));
+    }
+    @Test
+    void retriesResidualDeletionBeforeAdmittingAnotherUpload() throws Exception {
+        try (val staging = new UploadStaging(0, 0, 4, 1, directory.toString())) {
+            val stage = staging.create();
+            stage.write(bytes("abcd"));
+            Path spool;
+            try (val paths = Files.walk(directory)) {
+                spool = paths.filter(path -> path.getFileName().toString().endsWith(".tmp")).findFirst().orElseThrow();
+            }
+            Files.delete(spool);
+            Files.createDirectory(spool);
+            val blocker = Files.writeString(spool.resolve("blocker"), "test");
+
+            stage.close();
+            assertEquals(1, staging.residualFiles());
+            assertEquals(4, staging.residualBytes());
+            assertEquals(Status.Code.RESOURCE_EXHAUSTED,
+                    assertThrows(StatusRuntimeException.class, staging::create).getStatus().getCode());
+
+            Files.delete(blocker);
+            try (val next = staging.create()) {
+                assertEquals(0, staging.residualFiles());
+                assertEquals(0, staging.residualBytes());
+                next.write(bytes("efgh"));
+            }
+            assertEquals(0, files());
+        }
+    }
+
+    @Test
+    void recoveryDeletesAbandonedSpoolsAndPreservesLiveAndUnrelatedFiles() throws Exception {
+        try (val live = UploadSpool.open(directory)) {
+            val liveFile = live.createFile();
+            val root = directory.resolve(UploadSpool.ROOT_NAME);
+            val abandoned = Files.createDirectory(root.resolve(UUID.randomUUID().toString()));
+            Files.createFile(abandoned.resolve(UploadSpool.OWNER_LOCK));
+            val stale = Files.writeString(abandoned.resolve("upload-abandoned.tmp"), "orphan");
+            val unrelated = Files.writeString(directory.resolve("upload-unrelated.tmp"), "keep");
+
+            try (val staging = new UploadStaging(0, 0, 4, 1, directory.toString());
+                    val stage = staging.create()) {
+                stage.write(bytes("new"));
+                assertFalse(Files.exists(stale));
+                assertFalse(Files.exists(abandoned));
+                assertTrue(Files.exists(liveFile));
+                assertTrue(Files.exists(unrelated));
+            }
+            Files.delete(liveFile);
+        }
     }
 }

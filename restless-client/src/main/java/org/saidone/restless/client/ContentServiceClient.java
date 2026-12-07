@@ -332,30 +332,33 @@ public class ContentServiceClient {
     }
 
     private Node upload(MethodDescriptor<UploadContentRequest, Node> method, CreateDocumentHeader header, InputStream data) {
+        Objects.requireNonNull(data, "data");
         val ticket = support.ticket();
         val upload = new Upload();
         val authenticated = support.authenticated(stub, ticket);
-        val sender = ClientCalls.asyncClientStreamingCall(authenticated.getChannel().newCall(method, authenticated.getCallOptions()), upload);
+        val call = authenticated.getChannel().newCall(method, authenticated.getCallOptions());
         try {
-            sender.onNext(UploadContentRequest.newBuilder().setHeader(header).build());
-            val buffer = new byte[UPLOAD_CHUNK_SIZE];
-            for (int n = data.read(buffer); n != -1 && !upload.response.isDone(); n = data.read(buffer)) {
+            val sender = ClientCalls.asyncClientStreamingCall(call, upload);
+            if (!upload.response.isDone())
+                sender.onNext(UploadContentRequest.newBuilder().setHeader(header).build());
+            val buffer = upload.response.isDone() ? null : new byte[UPLOAD_CHUNK_SIZE];
+            while (!upload.response.isDone()) {
                 upload.awaitReady();
                 if (upload.response.isDone())
                     break;
-                sender.onNext(UploadContentRequest.newBuilder().setData(ByteString.copyFrom(buffer, 0, n)).build());
+                val count = data.read(buffer);
+                if (upload.response.isDone())
+                    break;
+                if (count < 0) {
+                    sender.onCompleted();
+                    break;
+                }
+                if (count > 0)
+                    sender.onNext(UploadContentRequest.newBuilder().setData(ByteString.copyFrom(buffer, 0, count)).build());
             }
-            sender.onCompleted();
-        } catch (IOException e) {
-            sender.onError(Status.CANCELLED.withDescription("Cannot read the content to upload").withCause(e).asRuntimeException());
-            throw new UncheckedIOException("Cannot read the content to upload", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            sender.onError(Status.CANCELLED.withDescription("Upload interrupted").withCause(e).asRuntimeException());
-            throw new IllegalStateException("Interrupted while uploading", e);
-        }
-        try {
             return upload.response.get();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the content to upload", e);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof StatusRuntimeException status) {
                 if (status.getStatus().getCode() == Status.Code.UNAUTHENTICATED)
@@ -365,8 +368,10 @@ public class ContentServiceClient {
             throw new IllegalStateException("Upload failed", e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            sender.onError(Status.CANCELLED.withDescription("Upload interrupted").withCause(e).asRuntimeException());
             throw new IllegalStateException("Interrupted while uploading", e);
+        } finally {
+            if (!upload.response.isDone())
+                call.cancel("Upload client stopped before receiving a result", null);
         }
     }
 
@@ -380,6 +385,7 @@ public class ContentServiceClient {
         private final Object ready = new Object();
 
         private ClientCallStreamObserver<UploadContentRequest> requests;
+        private Node result;
 
         @Override public void beforeStart(ClientCallStreamObserver<UploadContentRequest> requests) {
             this.requests = requests;
@@ -387,7 +393,7 @@ public class ContentServiceClient {
         }
 
         @Override public void onNext(Node value) {
-            response.complete(value);
+            result = value;
         }
 
         @Override public void onError(Throwable t) {
@@ -396,6 +402,10 @@ public class ContentServiceClient {
         }
 
         @Override public void onCompleted() {
+            if (result == null)
+                response.completeExceptionally(Status.DATA_LOSS.withDescription("Missing upload result").asRuntimeException());
+            else
+                response.complete(result);
             wake();
         }
 
@@ -404,7 +414,7 @@ public class ContentServiceClient {
          */
         void awaitReady() throws InterruptedException {
             synchronized (ready) {
-                while (!requests.isReady() && !response.isDone()) ready.wait(100);
+                while (!response.isDone() && !requests.isReady()) ready.wait();
             }
         }
 

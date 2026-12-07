@@ -601,8 +601,10 @@ class GrpcRepositoryServiceTest {
     }
 
     private static long uploadSpools() throws IOException {
-        try (val files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
-            return files.filter(p -> p.getFileName().toString().startsWith("alfresco-upload-")).count();
+        val root = Path.of(System.getProperty("java.io.tmpdir")).resolve(UploadSpool.ROOT_NAME);
+        if (!Files.exists(root)) return 0;
+        try (val files = Files.walk(root)) {
+            return files.filter(p -> p.getFileName().toString().endsWith(".tmp")).count();
         }
     }
 
@@ -703,13 +705,16 @@ class GrpcRepositoryServiceTest {
                 assertNull(result.error);
                 assertTrue(result.complete);
                 assertEquals(List.of("firstsecond", "firstsecond"), seen);
-                try (val paths = Files.list(directory)) {
-                    assertEquals(0, paths.count());
+                try (val paths = Files.walk(directory)) {
+                    assertEquals(0, paths.filter(path -> path.getFileName().toString().endsWith(".tmp")).count());
                 }
                 try (val next = staging.create()) {
                     next.write(ByteString.copyFromUtf8("released"));
                 }
             } finally {
+                val root = directory.resolve(UploadSpool.ROOT_NAME);
+                Files.deleteIfExists(root.resolve(".registry"));
+                Files.deleteIfExists(root);
                 Files.delete(directory);
             }
         }
