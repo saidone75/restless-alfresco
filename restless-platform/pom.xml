@@ -35,6 +35,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
         <alfresco.sdk.version>4.2.0</alfresco.sdk.version>
 
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <download.profiling.enabled>false</download.profiling.enabled>
+        <download.profiling.jar.exclude>**/DownloadProfiling*.class</download.profiling.jar.exclude>
 
         <!-- Properties used in dependency declarations, you don't need to change these -->
         <alfresco.groupId>org.alfresco</alfresco.groupId>
@@ -269,6 +271,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                     </nonFilteredFileExtensions>
                 </configuration>
                 <executions>
+                    <execution>
+                        <id>generate-download-profiling-flag</id>
+                        <phase>generate-sources</phase>
+                        <goals><goal>copy-resources</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/generated-sources/download-profiling</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>src/main/java-templates</directory>
+                                    <filtering>true</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
                     <!-- The docker-compose file lives in the root 'docker' folder and is not filtered anymore -->
                     <execution>
                         <id>copy-and-filter-docker-resources</id>
@@ -376,11 +392,35 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
                 </executions>
             </plugin>
 
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <id>add-download-profiling-flag</id>
+                        <phase>generate-sources</phase>
+                        <goals><goal>add-source</goal></goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.build.directory}/generated-sources/download-profiling</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <!-- Make sure we attach the tests so we can include them when running -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.5.1</version>
+                <configuration>
+                    <excludes>
+                        <exclude>**/DownloadProfilingBuild.class</exclude>
+                        <exclude>${download.profiling.jar.exclude}</exclude>
+                    </excludes>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>
@@ -536,6 +576,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
     </build>
 
     <profiles>
+        <profile>
+            <id>download-profiling</id>
+            <properties>
+                <download.profiling.enabled>true</download.profiling.enabled>
+                <download.profiling.jar.exclude>**/DownloadProfilingBuild.class</download.profiling.jar.exclude>
+            </properties>
+        </profile>
         <profile>
             <id>java8</id>
             <activation>

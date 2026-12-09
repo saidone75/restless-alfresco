@@ -35,7 +35,8 @@
 (def sizes [["10KiB" 10240] ["1MiB" 1048576] ["100MiB" 104857600]])
 (def defaults {:concurrency "1,4" :requests 100 :large-requests 8 :warmup 20 :large-warmup 4
                :repetitions 3 :startup-timeout 900 :timeout-seconds 300 :threshold 15.0
-               :scenarios "download,list" :listing-items 1000 :page-size 100 :grpc-channels 1})
+               :scenarios "download,list" :listing-items 1000 :page-size 100 :grpc-channels 1
+               :download-size "all" :profile-downloads "false"})
 (def help-text
   "Usage: ./run-benchmark.bb [--output=DIR] [--baseline=DIR] [--threshold=15]
   --concurrency=1,4      Concurrent downloads
@@ -46,6 +47,8 @@
   --large-warmup=4       Warmup requests/cell for large files
   --repetitions=3        Repetitions per protocol and concurrency
   --scenarios=download,list  Workloads (list-no-count is gRPC-only)
+  --download-size=all   all, 10KiB, 1MiB or 100MiB
+  --profile-downloads=false  Build and report server timers (one size and one concurrency)
   --listing-items=1000   Stable populated listing folder
   --page-size=100        Listing page size, 1..1000
   --startup-timeout=900  Docker startup/readiness timeout in seconds
@@ -75,6 +78,9 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
                                                 :else value))) defaults raw)
         workers (mapv #(Long/parseLong %) (str/split (:concurrency parsed) #"," -1))
         scenarios (str/split (:scenarios parsed) #"," -1)
+        profile? (= "true" (:profile-downloads parsed))
+        log-level (str/lower-case (or (System/getenv "PROTOALF_LOG_LEVEL") "info"))
+        download-sizes (filterv #(or (= "all" (:download-size parsed)) (= (first %) (:download-size parsed))) sizes)
         output (absolute (or (:output parsed) (str (fs/path repo "benchmark-results" (str/replace (str (Instant/now)) #":" "-")))))]
     (when (or (empty? workers) (not= (count workers) (count (set workers)))
               (some #(not (<= 1 % 256)) workers))
@@ -83,6 +89,11 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
     (when-not (<= 1 (:grpc-channels parsed) 64) (fail "gRPC channels must be in 1..64"))
     (when (or (not= (count scenarios) (count (set scenarios))) (some #(not (#{"download" "list" "list-no-count"} %)) scenarios))
       (fail "Scenarios must be download, list and/or list-no-count"))
+    (when (empty? download-sizes) (fail "Download size must be all, 10KiB, 1MiB or 100MiB"))
+    (when-not (#{"true" "false"} (:profile-downloads parsed)) (fail "Profile downloads must be true or false"))
+    (when (and profile? (or (not= scenarios ["download"]) (not= 1 (count workers) (count download-sizes))
+                           (:baseline parsed) (not (#{"info" "debug" "trace" "all"} log-level))))
+      (fail "Profiling requires only downloads, one size and one concurrency, no baseline, and INFO logging or more verbose"))
     (when-not (<= 1 (:page-size parsed) 1000) (fail "Page size must be in 1..1000"))
     (when-not (<= (:page-size parsed) (:listing-items parsed) 10000)
       (fail "Listing items must cover a page and be at most 10000"))
@@ -95,7 +106,7 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
     (when (and (str/starts-with? output (str repo "/"))
                (some #{"target"} (str/split (subs output (inc (count repo))) #"/")))
       (fail "Output must survive Maven clean; use benchmark-results/"))
-    (assoc parsed :workers workers :workloads scenarios :output output)))
+    (assoc parsed :workers workers :workloads scenarios :download-sizes download-sizes :profile? profile? :output output)))
 
 (defn command!
   "Log commands without secrets. Kill descendants on timeout, failure or interruption."
@@ -175,7 +186,7 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
             (recur (- remaining (alength data)))))))
     (.formatHex (HexFormat/of) (.digest digest))))
 
-(defn fixtures! [repository output]
+(defn fixtures! [repository output download-sizes]
   (let [folder (child! repository "-my-" "Benchmark" true)]
     (mapv (fn [[label size]]
             (let [path (fs/path output (str "protoalf-benchmark-v2-" label ".bin"))]
@@ -186,7 +197,7 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
                   (when-not (= size (get-in entry [:content :sizeInBytes]))
                     (fail (str "Existing fixture size differs: " label "; it was not overwritten")))
                   {:label label :id (:id entry) :bytes size :sha256 hash})
-                (finally (fs/delete-if-exists path))))) sizes)))
+                (finally (fs/delete-if-exists path))))) download-sizes)))
 
 (defn listing-entries! [repository folder]
   (loop [skip 0 result []]
@@ -269,6 +280,21 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
 
 (defn number-text [number] (String/format java.util.Locale/ROOT "%.2f" (to-array [(double number)])))
 
+(defn read-download-profile! [context output since fixture]
+  (let [log (capture! context (into (:compose context) ["logs" "--no-color" "--since" since "acs"]))
+        samples (mapv #(json/parse-string (second %) true) (re-seq #"DOWNLOAD_PROFILE (\{[^\r\n]*\})" log))
+        matching (filterv #(and (= (:bytes fixture) (:sizeBytes %)) (not (:range %))) samples)
+        completed (filterv #(= "completed" (:outcome %)) matching)
+        allocations (filter #(>= % 0) (map :copyAllocatedBytes completed))]
+    (spit (str (fs/path output "download-profile.jsonl")) (apply str (map #(str (json/generate-string %) "\n") samples)))
+    (when (empty? completed) (fail "No completed server profiling samples; check ACS logging and the profiling build"))
+    {:samples (count completed) :outcomes (frequencies (map :outcome matching))
+     :medianMs (into {} (map (fn [key] [key (/ (median (map key completed)) 1000000.0)])
+                            [:totalNanos :storageNanos :readyNanos :queueNanos :copyNanos]))
+     :medianCopiedBytes (median (map :copiedBytes completed))
+     :medianCopies (median (map :copies completed))
+     :medianCopyAllocatedBytes (when (seq allocations) (median allocations))}))
+
 (defn formatted-table [headers rows numeric-columns style]
   (let [rows (mapv #(mapv str %) rows)
         widths (mapv (fn [index header] (apply max 3 (count header) (map #(count (nth % index)) rows))) (range) headers)
@@ -314,13 +340,24 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
                                    (str "Content pool channels: " (get-in summary [:configuration :grpcChannels] 1) ". Metadata uses the primary channel.") ""
                                    (str "Platform log level: " (get summary :serverLogLevel "not recorded") ".") ""
                                    (str "Localhost, warm caches; " (get-in summary [:configuration :transport]) ". Median of repetitions.") ""]
-                                  (when (seq table) ["## Downloads: 10 KiB / 1 MiB / 100 MiB" ""
+                                  (when (seq table) ["## Downloads" ""
                                                      (formatted-table ["File" "Concurrent" "REST MiB/s" "gRPC MiB/s" "gRPC / REST" "REST p95 ms" "gRPC p95 ms"]
                                                                       table #{1 2 3 4 5 6} style)])
                                   (when (seq listing) ["" "## Listing: name and properties (plus node reference)" ""
                                                        "No count is a separate gRPC-only profile; it does not return an exact total." ""
                                                        (formatted-table ["Count" "Concurrent" "REST nodes/s" "gRPC nodes/s" "gRPC / REST" "REST p95 ms" "gRPC p95 ms"]
                                                                         listing #{1 2 3 4 5 6} style)])
+                                  (when-let [profile (:downloadProfile summary)]
+                                    ["" "## Server download profile" ""
+                                     (str "Completed full transfers: " (:samples profile) ". Includes preflight and warmup traffic.")
+                                     ""
+                                     (formatted-table ["Total ms" "Storage ms" "Not ready ms" "Executor queue ms" "Copy ms" "Copied bytes" "Copies" "Copy allocated bytes"]
+                                                      [(concat (map #(number-text (get-in profile [:medianMs %]))
+                                                                    [:totalNanos :storageNanos :readyNanos :queueNanos :copyNanos])
+                                                               [(long (:medianCopiedBytes profile)) (long (:medianCopies profile))
+                                                                (or (some-> (:medianCopyAllocatedBytes profile) long) "-")])]
+                                                      #{0 1 2 3 4 5 6 7} style)
+                                     "" "Values are per-transfer medians. Raw server events are in download-profile.jsonl."])
                                   ["" "gRPC / REST: above 1x favors gRPC; below 1x favors REST. Lower p95 is better." ""
                                    (str "Successful measured requests in completed cases: " (long (reduce + 0 (map :attempts rows))) ".") ""
                                          "Raw samples, errors and per-repetition rates are in each size directory. Failed/partial cases are not improvements."
@@ -365,7 +402,8 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
         maven (if-let [home (System/getenv "M2_HOME")] (str (fs/path home "bin/mvn")) "mvn")]
     (command! context ["java" "-version"] (fs/path output "java-version.log"))
     (println "Building all modules and running unit tests...")
-    (command! context [maven "--batch-mode" "--no-transfer-progress" "clean" "package"] (fs/path output "build.log"))
+    (command! context (cond-> [maven "--batch-mode" "--no-transfer-progress" "clean" "package"]
+                        (:profile? args) (conj "-Pdownload-profiling")) (fs/path output "build.log"))
     (println "Building Docker images...")
     (command! context (into compose ["build" "acs" "mcp"]) (fs/path output "docker-build.log"))
     (swap! summary assoc :stackAttempted true)
@@ -376,7 +414,7 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
       (println "Preparing/reusing deterministic benchmark fixtures...")
       (let [listing (when (some #{"list" "list-no-count"} (:workloads args)) (listing-fixture! repository args))
             corpus (cond-> []
-                     (some #{"download"} (:workloads args)) (into (fixtures! repository output))
+                     (some #{"download"} (:workloads args)) (into (fixtures! repository output (:download-sizes args)))
                      (some #{"list"} (:workloads args)) (conj listing)
                      (some #{"list-no-count"} (:workloads args)) (conj (assoc listing :label "listing-no-count" :scenario "list-no-count" :protocols ["grpc"])))
             env {"BENCH_USERNAME" user "BENCH_PASSWORD" password "BENCH_REST_URL" (:url repository)
@@ -390,7 +428,7 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
         (let [stop (atom false) monitor (monitor! context output stop)]
           (try
             (doseq [fixture corpus]
-              (let [label (:label fixture) large? (= label "100MiB")]
+              (let [label (:label fixture) large? (= label "100MiB") started (str (Instant/now))]
                 (println (str "Benchmarking " label "..."))
                 (command! context [(str (fs/path repo "restless-client/src/test/benchmark/run.sh")) (str "--nodes=" (get fixture :id ""))
                                    (str "--scenarios=" (get fixture :scenario "download"))
@@ -404,6 +442,8 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
                                    (str "--label=" label "-warm-localhost") (str "--output=" (fs/path output label))]
                           (fs/path output (str label ".log")) {:extra-env env})
                 (swap! summary update :rows into (summarize (read-json (fs/path output label "report.json")) fixture (:repetitions args) (:workers args)))
+                (when (:profile? args)
+                  (swap! summary assoc :downloadProfile (read-download-profile! context output started fixture)))
                 (write-report! output @summary)))
             (finally (reset! stop true) (deref monitor 20000 nil) (future-cancel monitor))))))))
 
@@ -433,11 +473,13 @@ Exit codes: 0 success, 2 regression, 1 failure, 130 interruption.")
                            "-f" (str (fs/path repo "docker/docker-compose.benchmark.yml"))]
                  :processes (atom #{}) :cancelled? (atom false)}
         baseline (when (:baseline args) (read-json (fs/path (:baseline args) "summary.json")))
-        configuration {:requests (:requests args) :largeRequests (:large-requests args) :warmup (:warmup args) :largeWarmup (:large-warmup args)
+        configuration (cond-> {:requests (:requests args) :largeRequests (:large-requests args) :warmup (:warmup args) :largeWarmup (:large-warmup args)
                        :scenarios (:workloads args) :listingItems (:listing-items args) :pageSize (:page-size args) :grpcChannels (:grpc-channels args)
                        :listingFields ["name" "properties"]
                        :repetitions (:repetitions args) :concurrency (:workers args) :timeoutSeconds (:timeout-seconds args)
                        :transport "REST HTTP / gRPC plaintext" :cache "warm" :corpusVersion 2 :user (or (System/getenv "BENCH_USERNAME") "mcp")}
+                        (not= "all" (:download-size args)) (assoc :downloadSize (:download-size args))
+                        (:profile? args) (assoc :downloadProfiling true))
         summary (atom {:status "running" :rows [] :configuration configuration :started (str (Instant/now)) :threshold (:threshold args)
                        :serverLogLevel (or (System/getenv "PROTOALF_LOG_LEVEL") "info")})
         closing? (atom false)
