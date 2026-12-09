@@ -28,6 +28,8 @@ import org.alfresco.service.cmr.lock.LockType;
 import org.alfresco.service.cmr.repository.AssociationExistsException;
 import org.alfresco.service.cmr.repository.NodeRef;
 import org.alfresco.service.cmr.repository.NodeService;
+import org.alfresco.service.cmr.security.AccessStatus;
+import org.alfresco.service.cmr.security.PermissionService;
 import org.alfresco.service.namespace.NamespaceService;
 import org.alfresco.service.namespace.NamespaceException;
 import org.alfresco.service.namespace.QName;
@@ -355,8 +357,10 @@ public final class GrpcNodeService extends NodeServiceGrpc.NodeServiceImplBase {
      */
     @Override public void getNode(GetNodeRequest request, StreamObserver<Node> observer) {
         support.execute(observer, () -> {
-            val node = mapper.map(support.ref(request.getNodeRef(), request.getRelativePath()),
-                    request.hasFields() ? NodeFields.from(request.getFields()) : NodeFields.FULL);
+            val ref = support.ref(request.getNodeRef(), request.getRelativePath());
+            if (services.getPermissionService().hasPermission(ref, PermissionService.READ) != AccessStatus.ALLOWED)
+                throw Status.PERMISSION_DENIED.asRuntimeException();
+            val node = mapper.map(ref, request.hasFields() ? NodeFields.from(request.getFields()) : NodeFields.FULL);
             return request.getRelativePath().isEmpty() ? node : node.toBuilder().setRelativePathResolved(true).build();
         });
     }

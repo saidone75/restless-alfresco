@@ -116,12 +116,16 @@ public final class GrpcAuthenticationService extends AuthenticationServiceGrpc.A
      */
     @Override public void invalidateTicket(TicketRequest request, StreamObserver<InvalidateTicketResponse> observer) {
         val ticket = TicketInterceptor.CURRENT_TICKET.get();
-        if (ticket == null) {
+        val user = TicketInterceptor.USER.get();
+        if (ticket == null || user == null) {
             observer.onError(Status.UNAUTHENTICATED.asRuntimeException());
             return;
         }
         try {
-            authentication.invalidateTicket(ticket);
+            AuthenticationUtil.runAs(() -> {
+                authentication.invalidateTicket(ticket);
+                return null;
+            }, user);
         } catch (AuthenticationException e) {
             observer.onError(Status.NOT_FOUND.withDescription("Alfresco ticket no longer valid").asRuntimeException());
             return;

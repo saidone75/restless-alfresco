@@ -108,7 +108,7 @@ Target: `restless-sdk-adapter`, Alfresco Java SDK 7.x. Current coverage and setu
 
 5. **Define authentication and caller-identity compatibility.**
 
-    The SDK ticket API now supports create, validate and delete via gRPC. Validation and deletion use an explicitly configured caller ticket provider. Shared gRPC clients determine the identity for other APIs; Feign OAuth2/basic interceptors and delegated authentication are not translated. Define supported authentication modes and whether per-request delegation is required. Test user isolation, permissions, ticket renewal and concurrent calls, without silently substituting a shared service identity for a delegated caller.
+    The SDK ticket API now supports create, validate and delete via gRPC. Validation and deletion use an explicitly configured caller ticket provider. Shared gRPC clients determine the identity for other APIs; Feign OAuth2/basic interceptors and delegated authentication are not translated. Define supported authentication modes and whether per-request delegation is required. The local ACS smoke test passed with the administrator and MCP service identity sharing one TLS channel. It verified concurrent identities, read permission on ID-only and name projections, and renewal after revoking the MCP ticket. Run the separate ACS scenario against two non-admin users with private fixtures. Verify delegated calls never silently substitute a shared service identity once delegation is supported.
 
 6. **Extend SDK coverage for Alfresco Community 7.x.**
 

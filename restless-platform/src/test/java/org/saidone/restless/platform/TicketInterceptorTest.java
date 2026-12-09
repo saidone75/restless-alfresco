@@ -20,17 +20,28 @@ package org.saidone.restless.platform;
 
 import io.grpc.*;
 import lombok.val;
+import org.alfresco.repo.security.authentication.AuthenticationUtil;
 import org.alfresco.service.cmr.security.AuthenticationService;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.saidone.restless.api.*;
 import io.grpc.stub.StreamObserver;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.*;
 
 class TicketInterceptorTest {
+
+    @BeforeAll
+    static void initializeAlfrescoAuthentication() throws Exception {
+        val auth = new AuthenticationUtil();
+        auth.setDefaultAdminUserName("admin");
+        auth.setDefaultGuestUserName("guest");
+        auth.afterPropertiesSet();
+    }
 
     @Test
     void missingTicketIsRejectedBeforeHandler() {
@@ -70,6 +81,10 @@ class TicketInterceptorTest {
     void invalidationUsesOnlyTheValidatedMetadataTicket() {
         val auth = mock(AuthenticationService.class);
         when(auth.getCurrentUserName()).thenReturn("caller");
+        doAnswer(invocation -> {
+            assertEquals("caller", AuthenticationUtil.getRunAsUser());
+            return null;
+        }).when(auth).invalidateTicket("presented-ticket");
         val call = mock(ServerCall.class);
         when(call.getMethodDescriptor()).thenReturn((MethodDescriptor) AuthenticationServiceGrpc.getInvalidateTicketMethod());
         val observer = mock(StreamObserver.class);
@@ -91,6 +106,7 @@ class TicketInterceptorTest {
         order.verify(observer).onNext(InvalidateTicketResponse.getDefaultInstance());
         order.verify(observer).onCompleted();
         assertNull(TicketInterceptor.CURRENT_TICKET.get());
+        assertNull(AuthenticationUtil.getRunAsUser());
     }
 
     @Test
