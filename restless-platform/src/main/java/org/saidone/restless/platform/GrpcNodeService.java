@@ -79,7 +79,7 @@ public final class GrpcNodeService extends NodeServiceGrpc.NodeServiceImplBase {
             val target = support.ref(request.getTargetRef());
             val nodes = services.getNodeService();
             val type = request.getAssociationType().isEmpty() ? RegexQNamePattern.MATCH_ALL : associationType(request.getAssociationType());
-            var found = false;
+            boolean found = false;
             for (val association : nodes.getTargetAssocs(source, type)) {
                 if (!target.equals(association.getTargetRef()))
                     continue;
@@ -112,7 +112,7 @@ public final class GrpcNodeService extends NodeServiceGrpc.NodeServiceImplBase {
         val fields = NodeFields.from(request.hasFields() ? request.getFields() : null);
         val namespaces = services.getNamespaceService();
         val page = NodeAssociationPage.newBuilder();
-        var total = 0;
+        int total = 0;
         for (val association : associations) {
             val associationType = association.getTypeQName();
             if (NamespaceService.SYSTEM_MODEL_1_0_URI.equals(associationType.getNamespaceURI()))

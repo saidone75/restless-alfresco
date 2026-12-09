@@ -30,6 +30,7 @@ import io.grpc.Status;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.StreamObserver;
+import lombok.val;
 import org.alfresco.core.handler.NodesApiClient;
 import org.alfresco.core.handler.PeopleApiClient;
 import org.alfresco.core.model.NodeBodyCreate;
@@ -59,18 +60,18 @@ class SdkCallerIdentityTest {
 
     @Test
     void sdkCallersOnTheSameChannelDoNotShareTickets() throws Exception {
-        var ticketOwners = new ConcurrentHashMap<String, String>();
-        var ticketHeader = Metadata.Key.of("alfresco-ticket", Metadata.ASCII_STRING_MARSHALLER);
-        Context.Key<String> incomingTicket = Context.key("ticket");
-        var name = InProcessServerBuilder.generateName();
-        var server = InProcessServerBuilder.forName(name).directExecutor().intercept(new ServerInterceptor() {
+        val ticketOwners = new ConcurrentHashMap<String, String>();
+        val ticketHeader = Metadata.Key.of("alfresco-ticket", Metadata.ASCII_STRING_MARSHALLER);
+        val incomingTicket = Context.<String>key("ticket");
+        val name = InProcessServerBuilder.generateName();
+        val server = InProcessServerBuilder.forName(name).directExecutor().intercept(new ServerInterceptor() {
             @Override public <Q, R> ServerCall.Listener<Q> interceptCall(ServerCall<Q, R> call, Metadata headers,
                     ServerCallHandler<Q, R> next) {
                 return Contexts.interceptCall(Context.current().withValue(incomingTicket, headers.get(ticketHeader) == null ? "" : headers.get(ticketHeader)), call, headers, next);
             }
         }).addService(new AuthenticationServiceGrpc.AuthenticationServiceImplBase() {
             @Override public void authenticate(LoginRequest request, StreamObserver<LoginResponse> observer) {
-                String ticket = UUID.randomUUID().toString();
+                val ticket = UUID.randomUUID().toString();
                 ticketOwners.put(ticket, request.getUser());
                 succeed(observer, LoginResponse.newBuilder().setTicket(ticket).build());
             }
@@ -81,19 +82,19 @@ class SdkCallerIdentityTest {
             }
         }).addService(new PersonServiceGrpc.PersonServiceImplBase() {
             @Override public void getPerson(GetPersonRequest request, StreamObserver<PersonInfo> observer) {
-                String owner = ticketOwners.get(incomingTicket.get());
+                val owner = ticketOwners.get(incomingTicket.get());
                 if (owner == null) observer.onError(Status.UNAUTHENTICATED.asRuntimeException());
                 else succeed(observer, PersonInfo.newBuilder().setId(owner).build());
             }
         }).addService(new NodeServiceGrpc.NodeServiceImplBase() {
             @Override public void getNode(GetNodeRequest request, StreamObserver<Node> observer) {
-                String owner = ticketOwners.get(incomingTicket.get());
+                val owner = ticketOwners.get(incomingTicket.get());
                 if (owner == null) observer.onError(Status.UNAUTHENTICATED.asRuntimeException());
                 else if (!request.getNodeRef().equals("private-" + owner)) observer.onError(Status.PERMISSION_DENIED.asRuntimeException());
                 else succeed(observer, Node.newBuilder().setNodeRef(request.getNodeRef()).build());
             }
         }).build().start();
-        var channel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        val channel = InProcessChannelBuilder.forName(name).directExecutor().build();
         try {
             verifyRevocation(caller(channel, "alice", "fixture", "private-alice"),
                     caller(channel, "bob", "fixture", "private-bob"), false);
@@ -111,10 +112,10 @@ class SdkCallerIdentityTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "RESTLESS_IDENTITY_IT", matches = "true")
     void concurrentSdkCallersRetainIdentityAndPermissionsAfterTicketRevocation() throws Exception {
-        String host = System.getenv().getOrDefault("RESTLESS_IDENTITY_HOST", "localhost");
-        int port = Integer.parseInt(System.getenv().getOrDefault("RESTLESS_IDENTITY_PORT", "9090"));
-        String ca = System.getenv("RESTLESS_IDENTITY_CA");
-        ManagedChannel channel = ca == null ? AlfrescoGrpcChannels.plaintext(host, port)
+        val host = System.getenv().getOrDefault("RESTLESS_IDENTITY_HOST", "localhost");
+        val port = Integer.parseInt(System.getenv().getOrDefault("RESTLESS_IDENTITY_PORT", "9090"));
+        val ca = System.getenv("RESTLESS_IDENTITY_CA");
+        val channel = ca == null ? AlfrescoGrpcChannels.plaintext(host, port)
                 : AlfrescoGrpcChannels.create(host, port, ca, "");
         try {
             verifyRevocation(caller(channel, "A"), caller(channel, "B"), false);
@@ -126,14 +127,14 @@ class SdkCallerIdentityTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "RESTLESS_IDENTITY_SMOKE", matches = "true")
     void localAcsAdministratorAndRegularUserRetainDistinctPermissions() throws Exception {
-        String ca = required("RESTLESS_IDENTITY_CA");
-        var channel = AlfrescoGrpcChannels.create("localhost", 9090, ca, "");
+        val ca = required("RESTLESS_IDENTITY_CA");
+        val channel = AlfrescoGrpcChannels.create("localhost", 9090, ca, "");
         try {
-            var regular = caller(channel, required("RESTLESS_IDENTITY_USER_A"), required("RESTLESS_IDENTITY_PASSWORD_A"), null);
-            var admin = caller(channel, required("RESTLESS_IDENTITY_USER_B"), required("RESTLESS_IDENTITY_PASSWORD_B"), null);
-            String regularNode = createFixture(regular, "-my-");
+            val regular = caller(channel, required("RESTLESS_IDENTITY_USER_A"), required("RESTLESS_IDENTITY_PASSWORD_A"), null);
+            val admin = caller(channel, required("RESTLESS_IDENTITY_USER_B"), required("RESTLESS_IDENTITY_PASSWORD_B"), null);
+            val regularNode = createFixture(regular, "-my-");
             try {
-                String adminNode = createFixture(admin, "-root-");
+                val adminNode = createFixture(admin, "-root-");
                 try {
                     admin.nodes().updateNode(adminNode, new NodeBodyUpdate()
                             .permissions(new PermissionsBody().isInheritanceEnabled(false)), null, List.of("id"));
@@ -160,8 +161,8 @@ class SdkCallerIdentityTest {
         assertNotEquals(a.privateNode(), b.privateNode());
         exerciseConcurrently(a, b, adminCanReadBoth);
 
-        String revoked = a.tickets().ticket();
-        String unaffected = b.tickets().ticket();
+        val revoked = a.tickets().ticket();
+        val unaffected = b.tickets().ticket();
         assertFalse(revoked.equals(unaffected), "Callers must have distinct tickets");
         a.tickets().invalidateTicket(revoked);
         exerciseConcurrently(a, b, adminCanReadBoth);
@@ -170,11 +171,11 @@ class SdkCallerIdentityTest {
     }
 
     private static void exerciseConcurrently(Caller a, Caller b, boolean adminCanReadBoth) throws Exception {
-        var pool = Executors.newFixedThreadPool(2);
-        var start = new CountDownLatch(1);
+        val pool = Executors.newFixedThreadPool(2);
+        val start = new CountDownLatch(1);
         try {
-            var first = pool.submit(() -> verifyCaller(start, a, b.privateNode(), false));
-            var second = pool.submit(() -> verifyCaller(start, b, a.privateNode(), adminCanReadBoth));
+            val first = pool.submit(() -> verifyCaller(start, a, b.privateNode(), false));
+            val second = pool.submit(() -> verifyCaller(start, b, a.privateNode(), adminCanReadBoth));
             start.countDown();
             first.get(60, TimeUnit.SECONDS);
             second.get(60, TimeUnit.SECONDS);
@@ -186,16 +187,16 @@ class SdkCallerIdentityTest {
     private static Void verifyCaller(CountDownLatch start, Caller caller, String otherNode, boolean canReadOther) throws InterruptedException {
         assertTrue(start.await(5, TimeUnit.SECONDS));
         for (int i = 0; i < 3; i++) {
-            var person = caller.people().getPerson("-me-", List.of("id"));
+            val person = caller.people().getPerson("-me-", List.of("id"));
             assertEquals(caller.user(), person.getBody().getEntry().getId());
-            var node = caller.nodes().getNode(caller.privateNode(), null, null, List.of("id"));
+            val node = caller.nodes().getNode(caller.privateNode(), null, null, List.of("id"));
             assertEquals(caller.privateNode(), node.getBody().getEntry().getId());
             if (canReadOther) {
-                var other = caller.nodes().getNode(otherNode, null, null, List.of("id"));
+                val other = caller.nodes().getNode(otherNode, null, null, List.of("id"));
                 assertEquals(otherNode, other.getBody().getEntry().getId());
             } else {
                 for (String field : List.of("id", "name")) {
-                    var denied = assertThrows(FeignException.class,
+                    val denied = assertThrows(FeignException.class,
                             () -> caller.nodes().getNode(otherNode, null, null, List.of(field)));
                     assertTrue(denied.status() == 403 || denied.status() == 404,
                             () -> "Expected repository permission denial, got " + denied.status());
@@ -211,15 +212,15 @@ class SdkCallerIdentityTest {
     }
 
     private static Caller caller(ManagedChannel channel, String user, String password, String node) {
-        var tickets = new AuthenticationServiceClient(channel, user, password, DEADLINE);
-        var nodes = new GrpcNodesApi(new NodeServiceClient(channel, tickets, DEADLINE),
+        val tickets = new AuthenticationServiceClient(channel, user, password, DEADLINE);
+        val nodes = new GrpcNodesApi(new NodeServiceClient(channel, tickets, DEADLINE),
                 new FileFolderServiceClient(channel, tickets, DEADLINE));
-        var people = new GrpcPeopleApi(new PersonServiceClient(channel, tickets, DEADLINE));
+        val people = new GrpcPeopleApi(new PersonServiceClient(channel, tickets, DEADLINE));
         return new Caller(user, node, tickets, nodes, people);
     }
 
     private static String required(String name) {
-        String value = System.getenv(name);
+        val value = System.getenv(name);
         assertTrue(value != null && !value.isBlank(), () -> "Missing " + name);
         return value;
     }
