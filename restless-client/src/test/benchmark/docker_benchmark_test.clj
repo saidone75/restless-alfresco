@@ -65,20 +65,20 @@
   (let [directory (fs/create-temp-dir)
         nodes (atom {}) uploads (atom 0)]
     (try
-      (with-redefs [benchmark/sizes [["10KiB" 10240] ["1MiB" 1048577]]
-                    benchmark/child! (fn [_ _ name folder?] (if folder? {:id "folder"} (get @nodes name)))
+      (with-redefs [benchmark/child! (fn [_ _ name folder?] (if folder? {:id "folder"} (get @nodes name)))
                     benchmark/upload! (fn [_ _ path]
                                         (swap! uploads inc)
                                         (let [name (str (fs/file-name path)) entry {:id name :content {:sizeInBytes (fs/size path)}}]
                                           (swap! nodes assoc name entry)
                                           entry))]
-        (let [created (benchmark/fixtures! {} directory)
-              second (benchmark/fixtures! {} directory)]
+        (let [sizes [["10KiB" 10240] ["1MiB" 1048577]]
+              created (benchmark/fixtures! {} directory sizes)
+              second (benchmark/fixtures! {} directory sizes)]
           (is (= created second))
           (is (= 2 @uploads))
           (is (empty? (fs/list-dir directory)))
           (swap! nodes assoc-in [(:id (first created)) :content :sizeInBytes] 1)
-          (is (thrown? clojure.lang.ExceptionInfo (benchmark/fixtures! {} directory)))
+          (is (thrown? clojure.lang.ExceptionInfo (benchmark/fixtures! {} directory sizes)))
           (is (= 2 @uploads))))
       (finally (fs/delete-tree directory)))))
 
@@ -117,6 +117,27 @@
                 ["--requests=0"] ["--grpc-channels=0"] ["--grpc-channels=65"] ["--grpc-channels=8"]
                 ["--unknown=x"] ["--output=restless-client/target/results"]]]
     (is (thrown? Exception (benchmark/options args)))))
+
+(deftest download-profiling-reports-only-matching-full-transfers
+  (let [args (benchmark/options ["--scenarios=download" "--download-size=100MiB" "--concurrency=4"
+                                 "--profile-downloads=true"])
+        directory (fs/create-temp-dir)]
+    (try
+      (is (:profile? args))
+      (is (= [["100MiB" 104857600]] (:download-sizes args)))
+      (is (thrown? Exception (benchmark/options ["--profile-downloads=true"])))
+      (with-redefs [benchmark/capture! (fn [_ _]
+                                        (str "acs | DOWNLOAD_PROFILE {\"outcome\":\"completed\",\"sizeBytes\":104857600,\"range\":false,"
+                                             "\"totalNanos\":6000000,\"readyNanos\":2000000,\"queueNanos\":1000000,"
+                                             "\"storageNanos\":2000000,\"copyNanos\":1000000,\"copiedBytes\":104857600,"
+                                             "\"copies\":100,\"copyAllocatedBytes\":104860000}\n"
+                                             "acs | DOWNLOAD_PROFILE {\"outcome\":\"completed\",\"sizeBytes\":104857600,\"range\":true}\n"))]
+        (let [profile (benchmark/read-download-profile! {:compose ["docker" "compose"]} directory "since" {:bytes 104857600})]
+          (is (= 1 (:samples profile)))
+          (is (= 2.0 (get-in profile [:medianMs :readyNanos])))
+          (is (= 104860000.0 (:medianCopyAllocatedBytes profile)))
+          (is (= 2 (count (str/split-lines (slurp (str (fs/path directory "download-profile.jsonl")))))))))
+      (finally (fs/delete-tree directory)))))
 
 (deftest real-process-output-timeouts-and-cancellation
   (let [directory (fs/create-temp-dir)

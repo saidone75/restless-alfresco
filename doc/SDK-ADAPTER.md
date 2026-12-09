@@ -151,6 +151,21 @@ SDK content responses supply MIME type, length, disposition, modification time a
 
 Contract tests use original SDK types, in-process gRPC services and Spring contexts, including FactoryBean products. They cover default node/list metadata, optional includes, field filtering, typed property/date/user mapping, minimal backend projections, pagination/deletion, preflight rejection of unsupported options, all remaining NodesApi methods returning 501, error mapping, opt-in/disabled wiring and absence of REST delegation. Live Alfresco comparisons and a matrix of SDK minor versions remain outstanding. No benchmark was run for this implementation.
 
+## Caller isolation on live ACS
+
+For separate service identities, create one credential-backed `AuthenticationServiceClient` per identity. Share that provider among the corresponding repository clients. Those clients can reuse the same gRPC channel.
+
+The opt-in `SdkCallerIdentityTest` requires two distinct non-admin ACS users and two pre-existing nodes. Grant each user read access only to their own fixture. The test uses the SDK's People and Nodes interfaces to check `-me-`, successful reads, cross-user denials and renewal after revoking one ticket. It does not modify the node fixtures.
+
+Set `RESTLESS_IDENTITY_USER_A`, `RESTLESS_IDENTITY_PASSWORD_A`, `RESTLESS_IDENTITY_NODE_A` and the corresponding `_B` variables. The gRPC endpoint defaults to `localhost:9090`. Set `RESTLESS_IDENTITY_HOST` and `RESTLESS_IDENTITY_PORT` to override it. Set `RESTLESS_IDENTITY_CA` to the CA certificate path for TLS. An unset CA selects plaintext for a local test endpoint.
+
+```bash
+RESTLESS_IDENTITY_IT=true mvn -pl restless-sdk-adapter -am \
+  -Dtest=SdkCallerIdentityTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+For the local TLS development stack, set `RESTLESS_IDENTITY_SMOKE=true` instead. Use a regular user with a writable home as A and an administrator as B. The smoke case creates two temporary folders, verifies that the administrator can read both while the regular user cannot read the administrator's folder, and removes both fixtures. This case uses the same user and password variables and requires `RESTLESS_IDENTITY_CA`.
+
 ## restless-alfresco naming
 
 Java packages, including generated stubs, use `org.saidone.restless`. The source contract is `proto/restless/v1/alfresco.proto`. Rebuild Java consumers with the updated imports. Spring consumers must use the `restless.sdk.*` property prefix and the `restlessSdkAuthenticationTickets` and `restlessSdkErrorDecoder` bean names where applicable.

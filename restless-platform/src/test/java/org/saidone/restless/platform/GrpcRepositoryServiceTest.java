@@ -222,7 +222,28 @@ class GrpcRepositoryServiceTest {
         when(nodes.getType(any(NodeRef.class))).thenReturn(ContentModel.TYPE_FOLDER);
         when(nodes.getProperties(any(NodeRef.class))).thenReturn(Map.of());
         when(nodes.getAspects(any(NodeRef.class))).thenReturn(Set.of());
+        val permissions = mock(PermissionService.class);
+        when(permissions.hasPermission(any(NodeRef.class), eq(PermissionService.READ))).thenReturn(AccessStatus.ALLOWED);
+        when(services.getPermissionService()).thenReturn(permissions);
         return services;
+    }
+
+    @Test
+    void identityProjectionChecksNodeReadPermissionForTheCaller() {
+        val services = repository(mock(NodeLocatorService.class));
+        val ref = new NodeRef("workspace://SpacesStore/private");
+        when(services.getPermissionService().hasPermission(ref, PermissionService.READ)).thenAnswer(call -> {
+            assertEquals("reader", AuthenticationUtil.getRunAsUser());
+            return AccessStatus.DENIED;
+        });
+        val result = new Result<Node>();
+        val request = GetNodeRequest.newBuilder().setNodeRef(ref.getId())
+                .setFields(FieldMask.getDefaultInstance()).build();
+        Context.current().withValue(TicketInterceptor.USER, "reader")
+                .run(() -> new GrpcNodeService(services).getNode(request, result));
+        assertEquals(Status.Code.PERMISSION_DENIED, Status.fromThrowable(result.error).getCode());
+        assertNull(result.value);
+        verify(services.getNodeService(), never()).getProperties(ref);
     }
 
     private static Result<Node> getNode(ServiceRegistry services, String nodeRef) {
@@ -479,6 +500,7 @@ class GrpcRepositoryServiceTest {
         val nodes = services.getNodeService();
         when(nodes.getPrimaryParent(child)).thenReturn(new ChildAssociationRef(ContentModel.ASSOC_CONTAINS, readable, ContentModel.ASSOC_CONTAINS, child));
         when(nodes.getPrimaryParent(orphan)).thenReturn(new ChildAssociationRef(ContentModel.ASSOC_CONTAINS, hidden, ContentModel.ASSOC_CONTAINS, orphan));
+        when(permissions.hasPermission(any(NodeRef.class), eq(PermissionService.READ))).thenReturn(AccessStatus.ALLOWED);
         when(permissions.hasPermission(readable, PermissionService.READ_PROPERTIES)).thenReturn(AccessStatus.ALLOWED);
         when(permissions.hasPermission(hidden, PermissionService.READ_PROPERTIES)).thenReturn(AccessStatus.DENIED);
         assertEquals(readable.toString(), getNode(services, child.toString()).value.getParentRef());

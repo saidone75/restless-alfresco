@@ -44,6 +44,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.saidone.restless.platform.DownloadProfilingBuild.ENABLED;
+
 /** Bounded, readiness-driven downloads. Repository lookup has already finished before a transfer starts. */
 @Slf4j
 final class ContentDownloads implements AutoCloseable {
@@ -105,6 +107,8 @@ final class ContentDownloads implements AutoCloseable {
         @SuppressWarnings("unchecked")
         val observer = (ServerCallStreamObserver<DownloadContentResponse>) response;
         val download = new Download(content, observer, range);
+        if (ENABLED)
+            DownloadProfiling.start(download, content.info.getSize(), range != null);
         active.add(download);
         try {
             observer.setOnCancelHandler(download::cancel);
@@ -176,8 +180,16 @@ final class ContentDownloads implements AutoCloseable {
          * Queues the transfer pump when no worker is already processing this download.
          */
         void schedule() {
-            if (finished.get() || !observer.isReady() || !scheduled.compareAndSet(false, true)) return;
+            if (finished.get()) return;
+            if (!observer.isReady()) {
+                if (ENABLED && !scheduled.get())
+                    DownloadProfiling.waitingForReady(this);
+                return;
+            }
+            if (!scheduled.compareAndSet(false, true)) return;
             try {
+                if (ENABLED)
+                    DownloadProfiling.queued(this);
                 executor.execute(context.wrap(this::pump));
             } catch (RejectedExecutionException e) {
                 scheduled.set(false);
@@ -187,6 +199,8 @@ final class ContentDownloads implements AutoCloseable {
 
         private void pump() {
             try {
+                if (ENABLED)
+                    DownloadProfiling.running(this);
                 while (!finished.get() && observer.isReady()) {
                     if (observer.isCancelled()) {
                         cancel();
@@ -204,6 +218,8 @@ final class ContentDownloads implements AutoCloseable {
                     if (pending == null) {
                         InputStream stream = input.get();
                         if (stream == null) {
+                            if (ENABLED)
+                                DownloadProfiling.beginWork(this);
                             val offset = info.getRangeOffset();
                             val channel = offset > 0 ? content.reader.getReadableChannel() : null;
                             stream = channel == null ? content.reader.getContentInputStream() : Channels.newInputStream(channel);
@@ -217,12 +233,18 @@ final class ContentDownloads implements AutoCloseable {
                                 ((SeekableByteChannel) channel).position(offset);
                             else if (offset > 0)
                                 ContentFetcher.skipFully(stream, offset);
+                            if (ENABLED)
+                                DownloadProfiling.storageRead(this);
                         }
                         if (buffer == null) {
                             val size = remaining >= 0 ? remaining : info.getSize();
                             buffer = new byte[size > 0 ? (int) Math.min(size, GrpcContentService.DOWNLOAD_CHUNK_SIZE) : FALLBACK_BUFFER_SIZE];
                         }
+                        if (ENABLED)
+                            DownloadProfiling.beginWork(this);
                         val count = remaining < 0 ? stream.read(buffer) : stream.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+                        if (ENABLED)
+                            DownloadProfiling.storageRead(this);
                         if (finished.get()) return;
                         if (count == -1) {
                             if (remaining > 0)
@@ -233,7 +255,11 @@ final class ContentDownloads implements AutoCloseable {
                         if (count == 0) continue;
                         if (remaining > 0)
                             remaining -= count;
+                        if (ENABLED)
+                            DownloadProfiling.beginCopy(this);
                         pending = ByteString.copyFrom(buffer, 0, count);
+                        if (ENABLED)
+                            DownloadProfiling.copied(this, count);
                     }
                     // Readiness may change while disk I/O is in progress. Retain at most one unsent chunk.
                     if (!finished.get() && observer.isReady()) {
@@ -250,7 +276,11 @@ final class ContentDownloads implements AutoCloseable {
             } finally {
                 scheduled.set(false);
                 // Covers a readiness notification delivered while this pump was still scheduled.
-                if (!finished.get() && observer.isReady()) schedule();
+                if (!finished.get()) {
+                    if (observer.isReady()) schedule();
+                    else if (ENABLED)
+                        DownloadProfiling.waitingForReady(this);
+                }
             }
         }
 
@@ -258,11 +288,19 @@ final class ContentDownloads implements AutoCloseable {
          * Marks the transfer complete and releases its stream and admission slot.
          */
         void cancel() {
-            if (finish()) log.debug("Download cancelled");
+            if (finish()) {
+                if (ENABLED)
+                    DownloadProfiling.finish(this, "cancelled");
+                log.debug("Download cancelled");
+            }
         }
 
         private void complete() {
-            if (finish() && !observer.isCancelled()) observer.onCompleted();
+            if (!finish()) return;
+            val cancelled = observer.isCancelled();
+            if (ENABLED)
+                DownloadProfiling.finish(this, cancelled ? "cancelled" : "completed");
+            if (!cancelled) observer.onCompleted();
         }
 
         /**
@@ -271,7 +309,11 @@ final class ContentDownloads implements AutoCloseable {
          * @param failure transfer or executor failure
          */
         void fail(Throwable failure) {
-            if (!finish() || observer.isCancelled()) return;
+            if (!finish()) return;
+            val cancelled = observer.isCancelled();
+            if (ENABLED)
+                DownloadProfiling.finish(this, cancelled ? "cancelled" : "failed");
+            if (cancelled) return;
             log.warn("Content download failed", failure);
             val status = failure instanceof RejectedExecutionException
                     ? Status.UNAVAILABLE.withDescription("Content download executor unavailable")

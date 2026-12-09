@@ -171,7 +171,56 @@ Both runners accept `--grpc-channels=1` (default) through `64` and exercise the 
 
 To isolate connection sharing, compare `--grpc-channels=1` and `--grpc-channels=4` on the same 100 MiB fixture with `--protocols=grpc --concurrency=1,4`, identical TLS and warmup settings, and separate output directories. Repeat in 1/4/4/1 order to reduce ordering effects. Check established TCP connections while the runner is active, and compare per-repetition throughput and p95 rather than assuming multiple logical channels imply independent connections. The local harness test explicitly verifies four distinct transport connections.
 
-This experiment does not change server worker limits, download chunks, flow-control settings or TLS. A throughput increase identifies a shared-connection bottleneck but does not by itself distinguish event-loop CPU, TLS processing and HTTP/2 flow control within that connection.
+Keep worker limits, chunk size, flow-control settings and TLS fixed. Use server profiling to distinguish transport readiness waits from storage and buffer-copy costs.
+
+### Download profiling
+
+Run the 100 MiB comparison first with the standard build. The Docker runner uses the same verified fixture, plaintext transport, REST control and concurrency 1/4 in every run. Use a fresh output prefix on the same idle host and revision.
+
+```bash
+set -e
+trial=0
+for channels in 1 4 4 1; do
+  trial=$((trial + 1))
+  PROTOALF_LOG_LEVEL=info ./run-benchmark.bb --scenarios=download --download-size=100MiB \
+    --concurrency=1,4 --grpc-channels="$channels" --output="benchmark-results/download-trial-$trial"
+done
+```
+
+Compare throughput and per-repetition p95 in each run's `100MiB/report.json`. Then run the diagnostic build with the channel count you want to inspect. Use separate invocations for concurrency 1 and 4 so each server profile describes one concurrency level.
+
+```bash
+for concurrency in 1 4; do
+  PROTOALF_LOG_LEVEL=info ./run-benchmark.bb --scenarios=download --download-size=100MiB \
+    --concurrency="$concurrency" --grpc-channels=4 --profile-downloads=true \
+    --output="benchmark-results/download-profile-c4-w$concurrency"
+done
+```
+
+The runner enables Maven's `download-profiling` profile for that build. The standard platform JAR omits the profiler classes and javac removes the guarded calls from the download code. Use a clean build when switching profiles.
+
+The diagnostic report includes per-transfer median time spent opening, positioning and reading storage, waiting for gRPC readiness, waiting for an executor worker, and copying payloads with `ByteString.copyFrom`. It also records copy count, copied bytes and JVM thread allocation bytes around each copy when the allocation counter is available. These timers cover parts of the server transfer lifetime. Readiness wait includes notification and scheduling effects. Executor queue delay starts when submission is about to occur. Outcomes and individual samples are available in `download-profile.jsonl`. The summary uses completed full downloads of the selected size, including fixture preflight and warmup.
+
+Use the standard runs for throughput and p95 comparisons because the diagnostic build adds timer, allocation-counter and logging overhead. If readiness dominates, test HTTP/2 flow control. If copying dominates, test one chunk size at a time with the same channel count and verify byte ranges, cancellation, memory use and single-download p95.
+
+#### Diagnostic run on 2026-12-09
+
+The instrumented build ran the 100 MiB workload locally with warm caches, plaintext gRPC, four channels, concurrency 4 and three repetitions. All 48 measured requests succeeded. Median throughput was 755.69 MiB/s for REST and 834.41 MiB/s for gRPC. Median per-repetition p95 was 615.02 ms for REST and 529.23 ms for gRPC. Throughput varied across repetitions, from 659 to 1,182 MiB/s for REST and from 686 to 899 MiB/s for gRPC.
+
+Across 37 completed gRPC transfers including preflight and warmup, the median server lifetime was 488.74 ms. Readiness wait was the largest measured component at 223.33 ms, followed by storage at 64.06 ms, copying at 63.66 ms and executor queue delay at 42.37 ms. The median transfer used 100 copies and allocated 104,861,600 bytes around those copies. The profile includes notification and scheduling effects in readiness wait. Keep this run separate from the standard-build baseline and complete the controlled channel comparison before attributing the result to HTTP/2 flow control.
+
+#### Standard-build channel comparison on 2026-12-09
+
+The four 100 MiB trials used channel counts 1/4/4/1, the same fixture SHA-256, warm caches, plaintext gRPC and INFO logging. All 384 measured requests succeeded. Each row is the median of six repetitions. The local reports are under `benchmark-results/download-20261209T203024Z-*`.
+
+| Channels | Concurrent | gRPC MiB/s | gRPC p95 ms | REST MiB/s | REST p95 ms |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 675.85 | 195.05 | 227.10 | 531.08 |
+| 4 | 1 | 609.86 | 200.91 | 259.15 | 448.73 |
+| 1 | 4 | 749.32 | 589.02 | 455.85 | 1,087.71 |
+| 4 | 4 | 906.86 | 489.13 | 221.46 | 2,362.98 |
+
+With four concurrent downloads, the four-channel pool improved median gRPC throughput by 21% and reduced p95 by 17% in this series. With one download, throughput fell by 10% and p95 rose by 3%. The REST control varied substantially across trials. Keep the one-channel default and use the four-channel pool as a deployment option for concurrent transfers. The diagnostic profile at concurrency 1 is still pending.
 
 ### Local channel-pool experiment, 2026-11-28
 

@@ -108,7 +108,7 @@ Target: `restless-sdk-adapter`, Alfresco Java SDK 7.x. Current coverage and setu
 
 5. **Define authentication and caller-identity compatibility.**
 
-    The SDK ticket API now supports create, validate and delete via gRPC. Validation and deletion use an explicitly configured caller ticket provider. Shared gRPC clients determine the identity for other APIs; Feign OAuth2/basic interceptors and delegated authentication are not translated. Define supported authentication modes and whether per-request delegation is required. Test user isolation, permissions, ticket renewal and concurrent calls, without silently substituting a shared service identity for a delegated caller.
+    The SDK ticket API now supports create, validate and delete via gRPC. Validation and deletion use an explicitly configured caller ticket provider. Shared gRPC clients determine the identity for other APIs; Feign OAuth2/basic interceptors and delegated authentication are not translated. Define supported authentication modes and whether per-request delegation is required. The local ACS smoke test passed with the administrator and MCP service identity sharing one TLS channel. It verified concurrent identities, read permission on ID-only and name projections, and renewal after revoking the MCP ticket. Run the separate ACS scenario against two non-admin users with private fixtures. Verify delegated calls never silently substitute a shared service identity once delegation is supported.
 
 6. **Extend SDK coverage for Alfresco Community 7.x.**
 
@@ -475,7 +475,7 @@ Assessment date: 2026-11-27. The goal is to maximize Alfresco throughput and red
 
     Remaining: measure allocations/GC, throughput and p95 on 10 KiB / 1 MiB / 100 MiB fixtures and mixed workloads. Confirm reduced buffer allocation improves small-request behavior without hurting large transfers. Profile ByteString copies and compare chunk sizes only if measurements justify further changes.
 
-    For the 100 MiB profile at concurrency 1 and 4, measure storage read time, time waiting for `isReady()`, executor queue delay and allocations from `ByteString.copyFrom`. If transport wait dominates, test HTTP/2 flow-control settings. If copying and allocations dominate, compare 64, 256 and 1,024 KiB chunks at a fixed channel count. Change one parameter per experiment. Require a repeatable gain without regressions in single-download p95, memory use, or official SDK behavior. Include cancellation and byte-range checks.
+    The opt-in `download-profiling` build captures storage reads, readiness wait, executor queue delay and time and allocations around `ByteString.copyFrom`. The standard platform JAR excludes the instrumentation. On 2026-12-09, the 100 MiB run with four channels and concurrency 4 showed median readiness wait of 223 ms, storage and copying of 64 ms each, and executor queue delay of 42 ms. The standard-build 1/4/4/1 comparison is complete. Four channels improved gRPC throughput by 21% at concurrency 4 and reduced it by 10% at concurrency 1. Collect the concurrency 1 diagnostic profile described in `doc/BENCHMARK.md`. If readiness wait still dominates, test HTTP/2 flow-control settings. If copying and allocations dominate, compare 64, 256 and 1,024 KiB chunks at a fixed channel count. Change one parameter per experiment. Require a repeatable gain without regressions in single-download p95, memory use, or official SDK behavior. Include cancellation and byte-range checks.
 
 11. **Measure the cost of per-call diagnostic logging.**
 
