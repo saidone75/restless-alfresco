@@ -47,7 +47,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
         <!-- Shared by both modules: the generated stubs must come from the same protoc/grpc-java versions -->
         <grpc.version>1.86.0</grpc.version>
-        <protobuf.version>4.36.2</protobuf.version>
+        <protobuf.version>4.37.0</protobuf.version>
         <mockito.version>5.25.0</mockito.version>
         <lombok.version>1.18.48</lombok.version>
     </properties>
