@@ -48,7 +48,7 @@ jobs:
           cache-dependency-path: '**/pom.xml'
 
       - name: Set up Babashka
-        uses: DeLaGuardo/setup-clojure@13.7.0
+        uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           bb: '1.13.229'
 
